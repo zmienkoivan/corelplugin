@@ -39,7 +39,7 @@ internal static class Program
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         string root = Path.Combine(Directory.GetCurrentDirectory(), "release", "embroidery-checks-" + Guid.NewGuid().ToString("N").Substring(0, 8)); Directory.CreateDirectory(root);
-        try { Requests(); string sheet = Sheet(root, 1025); Images(root, sheet); Recovery(root, sheet); Ui(root, sheet); Insertion(root, sheet); Console.WriteLine("Embroidery checks passed: " + checks + ". Offline WPF/images, injected workers and fake Corel; no AI charges or customer documents."); return 0; }
+        try { Requests(); string sheet = Sheet(root, 1025); Images(root, sheet); Recovery(root, sheet); Ui(root, sheet); Insertion(root, sheet); TpuChecks.Run(root,Check); Console.WriteLine("Embroidery checks passed: " + checks + ". Offline WPF/images, injected workers and fake Corel; no AI charges or customer documents."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally { Directory.Delete(root, true); }
     }
@@ -190,7 +190,7 @@ internal static class Program
 namespace VanyaTools.Native
 {
     internal static class CorelApp { internal static object Current; internal static dynamic Get() => Current ?? throw new Exception("Live Corel forbidden in offline checks"); }
-    internal static class DockerTheme { internal static Button Primary(Button button) => button; }
+    internal static class DockerTheme { internal static Button Primary(Button button) => button; internal static void Apply(FrameworkElement root) { } }
     internal static class Log { internal static void Error(string message, Exception error) { } }
     internal static class ReplicateWorkerClient { internal static void Run(string m, string t, Dictionary<string, object> i, string o, Action<string> p, CancellationToken c, bool r) => throw new Exception("Network forbidden"); }
 }

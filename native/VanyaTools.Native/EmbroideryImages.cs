@@ -21,6 +21,7 @@ namespace VanyaTools.Native
         internal EmbroideryJob Job;
         internal EmbroideryFrame[] Frames;
         internal readonly List<string> Notes = new List<string>();
+        internal TpuReliefSource Relief;
     }
     internal static class EmbroideryImages
     {
@@ -51,6 +52,7 @@ namespace VanyaTools.Native
             var sheet = Load(job.RawPath); int width = sheet.PixelWidth, height = sheet.PixelHeight;
             if (width < 512 || height < 512 || Math.Abs(width / (double)height - 1) > .02)
                 throw new InvalidDataException("Модель вернула не квадратный коллаж 2 × 2. Исходный ответ сохранён; новую генерацию автоматически не отправляем.");
+            if(job.Request.OutputKind=="uv-tpu")return TpuReliefSource.Prepare(job,sheet,cancel);
             var result = new EmbroideryResult { Job = job, Frames = new EmbroideryFrame[4] };
             if (width < 3840 || height < 3840) result.Notes.Add("Запрошено 4K, получено " + width + " × " + height + " px. Повторный платный запрос не отправлен.");
             string[] names = { "Цветной эскиз", "Цветная вышивка", "Одноцветный эскиз", "Одноцветная вышивка" };

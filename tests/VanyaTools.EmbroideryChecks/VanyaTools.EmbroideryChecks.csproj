@@ -3,6 +3,8 @@
   <ItemGroup>
     <Reference Include="System.Web.Extensions" />
     <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Windows.Forms" />
+    <Compile Include="../../native/VanyaTools.Native/TpuRelief*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../native/VanyaTools.Native/Embroidery*.cs" Link="%(Filename)%(Extension)" />
     <Compile Include="../../native/VanyaTools.Native/CorelConstants.cs" Link="CorelConstants.cs" />
   </ItemGroup>
