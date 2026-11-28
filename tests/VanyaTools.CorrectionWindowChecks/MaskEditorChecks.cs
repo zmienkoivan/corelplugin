@@ -17,7 +17,7 @@ internal static partial class Program
 {
     private static void MaskEditorChecks(string root)
     {
-        var host = new DockPanel(); var tools = new StackPanel(); DockPanel.SetDock(tools, Dock.Top); host.Children.Add(tools);
+        var host = new DockPanel{Background=Brushes.White}; var tools = new StackPanel(); DockPanel.SetDock(tools, Dock.Top); host.Children.Add(tools);
         var source = BitmapSource.Create(1000,800,254,254,PixelFormats.Bgra32,null,Enumerable.Repeat((byte)180,1000*800*4).ToArray(),4000); source.Freeze();
         var image = new Image { Source=source, Width=1000, Height=800, Stretch=Stretch.Fill, HorizontalAlignment=HorizontalAlignment.Left, VerticalAlignment=VerticalAlignment.Top };
         var content = new Grid(); content.Children.Add(image);
@@ -28,7 +28,7 @@ internal static partial class Program
         {
             surface.RootVisual=host; host.Measure(new Size(420,380)); host.Arrange(new Rect(0,0,420,380)); host.UpdateLayout(); Pump();
             var tabs=Field<TabControl>(editor,"_tabs"); tabs.SelectedIndex=1; host.UpdateLayout(); Pump();
-            var tool=Field<ComboBox>(editor,"_tool"); var size=Field<Slider>(editor,"_size"); size.Value=20;
+            var tool=Field<ListBox>(editor,"_tool"); var size=Field<Slider>(editor,"_size"); size.Value=20;
             var layers=Field<List<RasterMaskShape>[]>(editor,"_layers");
             Check(tool.Items.Cast<string>().SequenceEqual(new[]{"Кисть","Ластик","Прямоугольник","Овал"}),"Mask toolbar did not expose an eraser beside the brush");
             Check((bool)Call(editor,"BeginStroke",image,new Point(40,40)),"Brush could not start on the visible image");
@@ -43,6 +43,9 @@ internal static partial class Program
             Check(ReferenceEquals(image.Source,source) && editor.Snapshot(1)==null,"Eraser changed the image or another mask layer");
             Field<Button>(editor,"_undo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(editor.Snapshot(0).Rasterize(1000,800,254,254,0,0,CancellationToken.None)[40*1000+90] && Field<System.Windows.Shapes.Path>(editor,"_overlay").Data.FillContains(new Point(90,40)),"Undo failed to restore the erased mask");
+            Field<Button>(editor,"_redo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(!editor.Snapshot(0).Rasterize(1000,800,254,254,0,0,CancellationToken.None)[40*1000+90],"Redo did not reapply eraser");
+            Field<Button>(editor,"_undo").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            int unchanged=changes;var show=Field<CheckBox>(editor,"_showMask");show.IsChecked=false;Check(Field<System.Windows.Shapes.Path>(editor,"_overlay").Visibility==Visibility.Collapsed&&changes==unchanged,"Hiding mask changed protection or recalculated effect");show.IsChecked=true;
             // Paint again after erasing: operation order must be preserved.
             Call(editor,"BeginStroke",image,new Point(90,40)); Call(editor,"EndStroke",true); tool.SelectedIndex=0; size.Value=6;
             Call(editor,"BeginStroke",image,new Point(90,40)); Call(editor,"EndStroke",true);
@@ -82,6 +85,17 @@ internal static partial class Program
             Check(previous.Rasterize(1000,800,254,254,0,0,CancellationToken.None).Cast<bool>().SequenceEqual(editor.Snapshot(0).Rasterize(1000,800,254,254,-2,-3,CancellationToken.None).Cast<bool>()),"Mask including erasures moved after crop origin adjustment");
             tabs.SelectedIndex=2; Check(editor.Snapshot(1)==null,"Switching layers copied the previous mask");
             Check(changes>0,"Committed brush/eraser operations did not invalidate the effect preview");
+            Check((bool)Call(editor,"HandleShortcut",Key.B,ModifierKeys.None)&&tool.SelectedIndex==0,"Brush shortcut missing");Check((bool)Call(editor,"HandleShortcut",Key.E,ModifierKeys.None)&&tool.SelectedIndex==1,"Eraser shortcut missing");
+            double oldSize=size.Value;Call(editor,"HandleShortcut",Key.OemCloseBrackets,ModifierKeys.None);Check(size.Value==oldSize+4,"Brush size shortcut missing");
+            Check(!(bool)Call(editor,"HandleShortcut",Key.B,ModifierKeys.Control),"Mask shortcut swallowed an unrelated combination");
+            Check((bool)Call(editor,"BeginStroke",image,new Point(40,40)),"Could not start deferred brush check");var data=Field<System.Windows.Shapes.Path>(editor,"_overlay").Data;Call(editor,"MoveStroke",new Point(70,60));
+            Check(Field<System.Windows.Threading.DispatcherTimer>(editor,"_paintDelay").IsEnabled&&ReferenceEquals(data,Field<System.Windows.Shapes.Path>(editor,"_overlay").Data),"Mouse event synchronously rebuilt the full preview");
+            Call(editor,"EndStroke",true);Check(!Field<System.Windows.Threading.DispatcherTimer>(editor,"_paintDelay").IsEnabled&&layers[1].Last().Points.Length==2,"Mouse-up failed to flush last queued span");
+            string qa=Environment.GetEnvironmentVariable("VANYA_MASK_QA");if(!String.IsNullOrWhiteSpace(qa))
+            {
+                tabs.SelectedIndex=1;tool.SelectedIndex=0;host.Measure(new Size(700,600));host.Arrange(new Rect(0,0,700,600));host.UpdateLayout();editor.Refresh();
+                var screen=new RenderTargetBitmap(700,600,96,96,PixelFormats.Pbgra32);screen.Render(host);Directory.CreateDirectory(qa);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(screen));using(var file=File.Create(Path.Combine(qa,"mask-tools.png")))png.Save(file);
+            }
         }
     }
 }

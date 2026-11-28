@@ -37,7 +37,7 @@ namespace VanyaTools.Native
 
         private void QueueDetail()
         {
-            if (!_loaded || _closed || _applying || _insertingThinMask || _normalizing) return;
+            if (!_loaded || _closed || _applying || _insertingThinMask || _normalizing || _maskEditor.IsDrawing) return;
             CancelDetail(false);
             if (_view.SelectedIndex == 0) _detailDelay.Start();
         }
@@ -79,7 +79,7 @@ namespace VanyaTools.Native
 
         private async Task DetailAsync()
         {
-            if (_closed || !_loaded || _applying || _insertingThinMask || _normalizing || _qualityChanging ||
+            if (_closed || !_loaded || _applying || _insertingThinMask || _normalizing || _qualityChanging || _maskEditor.IsDrawing ||
                 _view.SelectedIndex != 0 || _baseRevision != _revision || _previewScene.IsEmpty) return;
             if (_rendering || _detailRendering || _qualityActive > 0) { _detailDelay.Start(); return; }
             if (_overviewPixels.Width == _originalPixels.Width && _overviewPixels.Height == _originalPixels.Height)
@@ -115,7 +115,7 @@ namespace VanyaTools.Native
                 DetailFrame frame = await task.ConfigureAwait(false);
                 await OnUiAsync(() =>
                 {
-                    if (_closed || _applying || settingsRevision != _revision || detailRevision != _detailRevision || _view.SelectedIndex != 0) return;
+                    if (_closed || _applying || _maskEditor.IsDrawing || settingsRevision != _revision || detailRevision != _detailRevision || _view.SelectedIndex != 0) return;
                     _tileBounds = plan.Target; _tileRevision = settingsRevision;
                     _beforeDetail.Source = frame.Before.Bitmap(); _afterDetail.Source = frame.After.Bitmap(); PositionDetail();
                     if (thin != null) _thinNote.Text = frame.Note;
@@ -137,9 +137,9 @@ namespace VanyaTools.Native
                     _detailRendering = false; cancellationSource.Dispose();
                     if (ReferenceEquals(_detailCancellation, cancellationSource)) _detailCancellation = null;
                     if (_closed) Cleanup();
-                    else if (!_applying && !_qualityChanging && !_insertingThinMask)
+                    else if (!_applying && !_qualityChanging && !_insertingThinMask && !_maskEditor.IsDrawing)
                     {
-                        if (_retryPreview || settingsRevision != _revision) { _delay.Stop(); _delay.Start(); }
+                        if (_retryPreview) { _delay.Stop(); _delay.Start(); }
                         else if (detailRevision != _detailRevision) QueueDetail();
                     }
                 });

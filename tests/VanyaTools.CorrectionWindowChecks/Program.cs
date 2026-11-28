@@ -160,7 +160,7 @@ internal static partial class Program
         byte[] originalFile=File.ReadAllBytes(path); DtfCorrectionWindow window=null;
         try
         {
-            MaskEditorChecks(root);
+            MaskPreviewChecks();MaskEditorChecks(root);
             RestorationChecks(root);
             window=new DtfCorrectionWindow(path,new DtfCorrectionOptions(),new DtfOutlineSettings(),Process,true,(_,__,___)=>throw new Exception("COM callback forbidden"));
             Check(Field<CheckBox>(window,"_thinEnabled").IsChecked==true,"Quick entry did not enable audit in shared window");
@@ -178,6 +178,10 @@ internal static partial class Program
             Check(Data((BitmapSource)after.Source).Where((b,i)=>i%4==3).All(a=>a==0),"Knockout did not remove selected print colour");
             Check(Field<TextBox>(window,"_knockoutHex").IsEnabled,"Knockout controls unavailable");
             var editor = Field<RasterMaskEditor>(window, "_maskEditor");
+            editor.GetType().GetField("_drawingLayer",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(editor,0);Call(window,"MaskDrawingChanged",true);Call(window,"QueuePreview");
+            Check(!Field<DispatcherTimer>(window,"_delay").IsEnabled,"Effect recompute queued while brush was down");
+            int beforePaintCalls=_calls;var paused=(Task)Call(window,"PreviewAsync");Check(paused.IsCompleted&&_calls==beforePaintCalls,"A new effect processor ran during painting");
+            editor.GetType().GetField("_drawingLayer",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(editor,-1);Call(window,"MaskDrawingChanged",false);Until(()=>apply.IsEnabled,"Effect preview did not resume after painting");
             var tabs = Field<TabControl>(editor, "_tabs");
             Check(tabs.Items.Count == 6 && tabs.SelectedIndex == 0 && (string)((TabItem)tabs.Items[5]).Header == "Обводка", "Correction has five independent mask tabs including outline");
             var masks = Field<System.Collections.Generic.List<RasterMaskShape>[]>(editor, "_layers");

@@ -77,7 +77,7 @@ namespace VanyaTools.Native
             catch(Exception error) { ShowMessage(error.Message,true);return; }
             if(normalize && !expected.Needed)return;
             _normalizing=true;SetControlsEnabled(false);_apply.IsEnabled=false;
-            _delay.Stop();_revision++;CancelDetail(true);_previewCancellation?.Cancel();_qualityCancellation?.Cancel();
+            _delay.Stop();_retryPreview=false;_revision++;CancelDetail(true);_previewCancellation?.Cancel();_qualityCancellation?.Cancel();
             _qualityRevision++;_qualityChanging=true;
             var cancelSource=new CancellationTokenSource();_normalizationCancellation=cancelSource;var cancel=cancelSource.Token;
             string normalizedPath=_normalizedSourcePath??(_normalizedSourcePath=Path.Combine(_workspace,"normalized-300.png"));

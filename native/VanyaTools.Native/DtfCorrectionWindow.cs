@@ -216,6 +216,7 @@ namespace VanyaTools.Native
                 return new Rect(_previewScene.X * x, _previewScene.Y * y, _previewScene.Width * x, _previewScene.Height * y);
             }, () => _loaded && !_closed && !_applying && !_normalizing && !_insertingThinMask,
                 RestorationMaskChanged, "Просмотр", "Нокаут", "Халфтон", "Белое", "Полупрозрачность", "Обводка");
+            _maskEditor.DrawingChanged+=MaskDrawingChanged;
             ConfigurePreviewNavigation(_beforeScroll, _before);
             ConfigurePreviewNavigation(_afterScroll, _after);
             Grid.SetRow(pair, 1); previews.Children.Add(pair);
@@ -388,12 +389,19 @@ namespace VanyaTools.Native
             CancelDetail(true);
             _revision++; _previewCancellation?.Cancel(); _delay.Stop();
             _delay.Interval = TimeSpan.FromMilliseconds(_thinEnabled.IsChecked == true ? 300 : 160);
-            if (!_qualityChanging && OverviewReadyForSelection()) _delay.Start();
+            if (!_qualityChanging && OverviewReadyForSelection() && !_maskEditor.IsDrawing) _delay.Start();
+        }
+
+        private void MaskDrawingChanged(bool drawing)
+        {
+            if(drawing){_delay.Stop();_previewCancellation?.Cancel();CancelDetail(false);return;}
+            if(!_loaded||_closed||_applying||_normalizing||_insertingThinMask)return;
+            if(_retryPreview||_baseRevision!=_revision){_delay.Stop();_delay.Start();}else QueueDetail();
         }
 
         private async Task PreviewAsync()
         {
-            if (_closed || !_loaded || _applying || _insertingThinMask || _normalizing || _qualityChanging || !OverviewReadyForSelection()) return;
+            if (_closed || !_loaded || _applying || _insertingThinMask || _normalizing || _qualityChanging || _maskEditor.IsDrawing || !OverviewReadyForSelection()) return;
             if (_rendering || _detailRendering || _qualityActive > 0) { _retryPreview = true; return; }
             if (!ReadOptions(out DtfCorrectionOptions options)) return;
             int revision = _revision;
@@ -466,6 +474,7 @@ namespace VanyaTools.Native
                 await OnUiAsync(() =>
                 {
                 if (_closed || revision != _revision || _applying || _qualityChanging || !OverviewReadyForSelection()) return;
+                if(_maskEditor.IsDrawing){_retryPreview=true;return;}
                 Point? anchor = _resampledPreviewCenter ?? PreviewCenter();
                 _resampledPreviewCenter = null;
                 _previewScene = scene; _baseRevision = revision;
@@ -492,8 +501,11 @@ namespace VanyaTools.Native
                 _rendering = false; cancellationSource.Dispose();
                 if (ReferenceEquals(_previewCancellation, cancellationSource)) _previewCancellation = null;
                 if (_closed && !_applying) Cleanup();
-                else if (!_applying && !_qualityChanging && OverviewReadyForSelection() &&
-                    (_retryPreview || revision != _revision)) { _delay.Stop(); _delay.Start(); }
+                // QueuePreview owns its debounce timer. A stale revision alone
+                // can also mean a failed normalization/restoration, not a new
+                // render request; do not overwrite that error with an old job.
+                else if (!_applying && !_qualityChanging && !_maskEditor.IsDrawing && OverviewReadyForSelection() &&
+                    _retryPreview) { _delay.Stop(); _delay.Start(); }
                 });
             }
         }
