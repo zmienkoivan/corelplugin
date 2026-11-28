@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,25 +11,33 @@ namespace VanyaTools.Native
     internal sealed class TpuReliefMesh
     {
         internal MeshGeometry3D Top,Sides;
-        internal static TpuReliefMesh Build(TpuReliefRender image)
+        internal static TpuReliefMesh Build(TpuReliefRender image,CancellationToken cancel=default(CancellationToken))
         {
+            cancel.ThrowIfCancellationRequested();
             var src=image.Source;int nx=Math.Min(320,src.Width-1),ny=Math.Min(320,src.Height-1);var top=new MeshGeometry3D();var sides=new MeshGeometry3D();var valid=new bool[(nx+1)*(ny+1)];
-            for(int y=0;y<=ny;y++)for(int x=0;x<=nx;x++)
+            var height=image.Height;
+            if(image.Settings.Texture==4&&Math.Max(src.WidthMm/nx,src.HeightMm/ny)>.1)
+                height=TpuReliefThreads.MaskedBlur(height,src.White,src.Width,src.Height,Math.Max(1,(int)Math.Ceiling(Math.Max(src.Width/(double)nx,src.Height/(double)ny))),cancel);
+            for(int y=0;y<=ny;y++)
             {
+              cancel.ThrowIfCancellationRequested();for(int x=0;x<=nx;x++){
                 double u=x/(double)nx,v=y/(double)ny;int px=Math.Min(src.Width-1,(int)Math.Round(u*(src.Width-1))),py=Math.Min(src.Height-1,(int)Math.Round(v*(src.Height-1))),p=py*src.Width+px;
-                top.Positions.Add(new Point3D((u-.5)*src.WidthMm,image.Height[p],(.5-v)*src.HeightMm));top.TextureCoordinates.Add(new Point(u,v));valid[y*(nx+1)+x]=src.White[p]>5;
+                top.Positions.Add(new Point3D((u-.5)*src.WidthMm,height[p],(.5-v)*src.HeightMm));top.TextureCoordinates.Add(new Point(u,v));valid[y*(nx+1)+x]=src.White[p]>5;
                 int l=py*src.Width+Math.Max(0,px-1),r=py*src.Width+Math.Min(src.Width-1,px+1),up=Math.Max(0,py-1)*src.Width+px,down=Math.Min(src.Height-1,py+1)*src.Width+px;
-                double dx=(image.Height[r]-image.Height[l])/(2*src.WidthMm/src.Width),dz=(image.Height[up]-image.Height[down])/(2*src.HeightMm/src.Height);
+                double dx=(height[r]-height[l])/(2*src.WidthMm/src.Width),dz=(height[up]-height[down])/(2*src.HeightMm/src.Height);
                 var normal=new Vector3D(-dx,1,-dz);normal.Normalize();top.Normals.Add(normal);
+              }
             }
-            for(int y=0;y<ny;y++)for(int x=0;x<nx;x++)
+            for(int y=0;y<ny;y++)
             {
+              cancel.ThrowIfCancellationRequested();for(int x=0;x<nx;x++){
                 int a=y*(nx+1)+x,b=a+1,c=a+nx+1,d=c+1;
                 Tri(a,b,c);Tri(b,d,c);
                 if(valid[a]&&valid[b]&&(y==0||!valid[a-nx-1]||!valid[b-nx-1]))Side(a,b);
                 if(valid[a]&&valid[c]&&(x==0||!valid[a-1]||!valid[c-1]))Side(c,a);
                 if(valid[b]&&valid[d]&&(x==nx-1||!valid[b+1]||!valid[d+1]))Side(b,d);
                 if(valid[c]&&valid[d]&&(y==ny-1||!valid[c+nx+1]||!valid[d+nx+1]))Side(d,c);
+              }
             }
             top.Freeze();sides.Freeze();return new TpuReliefMesh{Top=top,Sides=sides};
             void Tri(int a,int b,int c){if(valid[a]&&valid[b]&&valid[c]){top.TriangleIndices.Add(a);top.TriangleIndices.Add(b);top.TriangleIndices.Add(c);}}
@@ -62,8 +71,12 @@ namespace VanyaTools.Native
         internal void Material()
         {
             if(_top==null)return;
-            Brush color=ShowColor?(Brush)new ImageBrush(_render.Color){Stretch=Stretch.Fill}:new SolidColorBrush(Color.FromRgb(225,226,228));color.Freeze();
-            var material=new MaterialGroup();material.Children.Add(new DiffuseMaterial(color));if(ShowClear){var gloss=new ImageBrush(_render.Gloss){Stretch=Stretch.Fill};gloss.Freeze();material.Children.Add(new SpecularMaterial(gloss,70));}material.Freeze();_top.Material=_top.BackMaterial=material;
+            bool threads=_render.PreviewColor!=null;
+            Brush color=threads?(Brush)new ImageBrush(ShowColor?_render.PreviewColor:_render.PreviewNeutral){Stretch=Stretch.Fill}:ShowColor?(Brush)new ImageBrush(_render.Color){Stretch=Stretch.Fill}:new SolidColorBrush(Color.FromRgb(225,226,228));color.Freeze();
+            var material=new MaterialGroup();
+            if(threads){material.Children.Add(new DiffuseMaterial(Brushes.Black));material.Children.Add(new EmissiveMaterial(color));}
+            else material.Children.Add(new DiffuseMaterial(color));
+            if(ShowClear){var gloss=new ImageBrush(_render.Gloss){Stretch=Stretch.Fill};gloss.Freeze();material.Children.Add(new SpecularMaterial(gloss,70));}material.Freeze();_top.Material=_top.BackMaterial=material;
         }
         internal void Exaggerate(bool enabled){_scale.ScaleY=enabled?4:1;}
         internal void View(double pitch){_pitch=pitch;_yaw=0;Fit();}

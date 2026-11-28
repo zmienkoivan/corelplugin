@@ -39,7 +39,7 @@ internal static class Program
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         string root = Path.Combine(Directory.GetCurrentDirectory(), "release", "embroidery-checks-" + Guid.NewGuid().ToString("N").Substring(0, 8)); Directory.CreateDirectory(root);
-        try { Requests(); string sheet = Sheet(root, 1025); Images(root, sheet); Recovery(root, sheet); Ui(root, sheet); Insertion(root, sheet); TpuChecks.Run(root,Check); Console.WriteLine("Embroidery checks passed: " + checks + ". Offline WPF/images, injected workers and fake Corel; no AI charges or customer documents."); return 0; }
+        try { Requests(); string sheet = Sheet(root, 1025); Images(root, sheet); Recovery(root, sheet); Ui(root, sheet); Insertion(root, sheet); TpuChecks.Run(root,Check);ThreadReliefChecks.Run(root,Check); Console.WriteLine("Embroidery checks passed: " + checks + ". Offline WPF/images, injected workers and fake Corel; no AI charges or customer documents."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally { Directory.Delete(root, true); }
     }

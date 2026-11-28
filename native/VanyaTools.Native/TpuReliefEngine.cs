@@ -15,16 +15,21 @@ namespace VanyaTools.Native
         public double Detail {get;set;}=1;
         public double Gamma {get;set;}=1;
         public double SmoothMm {get;set;}=.04;
-        public int Texture {get;set;}
+        public int Texture {get;set;}=4;
+        public double ThreadDepth {get;set;}=.28;
+        public double TrendMm {get;set;}=.8;
+        public double FormRetention {get;set;}
+        public double EdgeBevelMm {get;set;}=.18;
         public double ThreadMm {get;set;}=.38;
         public double PitchMm {get;set;}=.48;
         public double Angle {get;set;}=30;
         public double ClearPercent {get;set;}=100;
         internal void Validate()
         {
-            if(Version!=1||Texture<0||Texture>3)throw new ArgumentException("Неверная версия или фактура рельефа.");
+            if(Version!=1||Texture<0||Texture>4)throw new ArgumentException("Неверная версия или фактура рельефа.");
             Check(HeightMm,.01,3,"Высота");Check(Detail,0,1,"Выраженность фактуры");Check(Gamma,.25,4,"Кривая высоты");Check(SmoothMm,0,.5,"Сглаживание");
             Check(ThreadMm,.1,2,"Толщина нити");Check(PitchMm,.1,3,"Шаг нити");Check(Angle,0,180,"Угол");Check(ClearPercent,0,100,"Плотность лака");
+            Check(ThreadDepth,0,.8,"Высота фактуры");Check(TrendMm,.15,3,"Отделение крупного тона");Check(FormRetention,0,1,"Объём формы");Check(EdgeBevelMm,0,1,"Скругление края");
         }
         private static void Check(double value,double min,double max,string label)
         {if(Double.IsNaN(value)||Double.IsInfinity(value)||value<min||value>max)throw new ArgumentException("Проверьте параметр «"+label+"».");}
@@ -45,19 +50,23 @@ namespace VanyaTools.Native
     {
         internal TpuReliefSource Source;
         internal TpuReliefSettings Settings;
-        internal BitmapSource Color,White16,White8,Clear,Gloss;
+        internal BitmapSource Color,White16,White8,Clear,Gloss,PreviewColor,PreviewNeutral;
         internal float[] Height;
+        internal string TextureNote;
     }
     internal static class TpuReliefEngine
     {
         internal static TpuReliefRender Render(TpuReliefSource source,TpuReliefSettings settings,CancellationToken cancel)
         {
             if(!source.Registered)throw new InvalidOperationException("Карты не прошли проверку совмещения. Подготовка печати запрещена.");
+            cancel.ThrowIfCancellationRequested();
             settings=settings.Copy();settings.Validate();int w=source.Width,h=source.Height,n=checked(w*h);
             double pxMm=source.WidthMm/w;
             int radius=Math.Min(24,(int)Math.Round(settings.SmoothMm/pxMm));
-            float[] data=new float[n];for(int i=0;i<n;i++)data[i]=source.White[i]/255f;
-            if(radius>0)data=Blur(data,w,h,radius,cancel);
+            float[] data;
+            string textureNote=null;
+            if(settings.Texture==4)data=TpuReliefThreads.Prepare(source,settings,cancel,out textureNote);
+            else {data=new float[n];for(int i=0;i<n;i++)data[i]=source.White[i]/255f;if(radius>0)data=Blur(data,w,h,radius,cancel);}
             var height=new float[n];var white16=new byte[n*2];var white8=new byte[n];var clear=new byte[n];var gloss=new byte[n*4];
             double angle=settings.Angle*Math.PI/180,cos=Math.Cos(angle),sin=Math.Sin(angle),thread=Math.Min(settings.ThreadMm,settings.PitchMm*.98);
             for(int y=0;y<h;y++)
@@ -66,9 +75,9 @@ namespace VanyaTools.Native
                 for(int x=0;x<w;x++)
                 {
                     int p=y*w+x;if(source.White[p]<=5)continue;
-                    double ai=Math.Pow(Math.Max(0,Math.Min(1,data[p])),settings.Gamma);
+                    double ai=settings.Texture==4?data[p]:Math.Pow(Math.Max(0,Math.Min(1,data[p])),settings.Gamma);
                     double detail=ai;
-                    if(settings.Texture>0)
+                    if(settings.Texture>0&&settings.Texture<4)
                     {
                         double xx=(x+.5)*pxMm,yy=(h-y-.5)*pxMm,t=xx*cos+yy*sin;
                         double fraction=t/settings.PitchMm-Math.Floor(t/settings.PitchMm),d=Math.Abs(fraction-.5)*settings.PitchMm;
@@ -77,17 +86,22 @@ namespace VanyaTools.Native
                         // Retain the broad shape while replacing fine texture.
                         detail*=Math.Min(1,ai*4);
                     }
-                    double value=(.7*(1-settings.Detail)+detail*settings.Detail);
-                    value=Math.Max(.04,Math.Min(1,value));height[p]=(float)(value*settings.HeightMm);
+                    double value=settings.Texture==4?ai:(.7*(1-settings.Detail)+detail*settings.Detail);
+                    value=Math.Max(settings.Texture==4?.0001:.04,Math.Min(1,value));height[p]=(float)(value*settings.HeightMm);
                     int encoded=(int)Math.Round(value*65535);white16[p*2]=(byte)encoded;white16[p*2+1]=(byte)(encoded>>8);white8[p]=(byte)Math.Round(value*255);
-                    clear[p]=(byte)Math.Round(source.Clear[p]*settings.ClearPercent/100);gloss[p*4]=gloss[p*4+1]=gloss[p*4+2]=255;gloss[p*4+3]=clear[p];
+                    clear[p]=(byte)Math.Round(source.Clear[p]*settings.ClearPercent/100);
+                    // Specular strength is RGB, not just brush opacity. A black
+                    // texel must add no varnish highlight over matte threads.
+                    gloss[p*4]=gloss[p*4+1]=gloss[p*4+2]=clear[p];gloss[p*4+3]=255;
                 }
             }
             double dpi=25.4/pxMm;
-            return new TpuReliefRender{Source=source,Settings=settings,Height=height,
+            var result=new TpuReliefRender{Source=source,Settings=settings,Height=height,TextureNote=textureNote,
                 Color=Frozen(BitmapSource.Create(w,h,dpi,dpi,PixelFormats.Bgra32,null,source.Color,w*4)),
                 White16=Frozen(BitmapSource.Create(w,h,dpi,dpi,PixelFormats.Gray16,null,white16,w*2)),White8=Frozen(BitmapSource.Create(w,h,dpi,dpi,PixelFormats.Gray8,null,white8,w)),
                 Clear=Frozen(BitmapSource.Create(w,h,dpi,dpi,PixelFormats.Gray8,null,clear,w)),Gloss=Frozen(BitmapSource.Create(w,h,dpi,dpi,PixelFormats.Bgra32,null,gloss,w*4))};
+            if(settings.Texture==4)TpuReliefThreads.Preview(result,cancel);
+            return result;
         }
         private static BitmapSource Frozen(BitmapSource source){source.Freeze();return source;}
         private static float[] Blur(float[] input,int w,int h,int radius,CancellationToken cancel)
@@ -108,7 +122,7 @@ namespace VanyaTools.Native
             var tiff=new TiffBitmapEncoder{Compression=TiffCompressOption.Zip};tiff.Frames.Add(BitmapFrame.Create(result.White16));using(var stream=File.Create(Path.Combine(directory,"01-WHITE-height-16bit.tif")))tiff.Save(stream);
             EmbroideryImages.Save(result.Clear,Path.Combine(directory,"03-CLEAR-mask.png"));
             var manifest=new{schema=1,workflow="direct TPU, no mirror",order=new[]{"WHITE relief","color","CLEAR accents"},width_px=result.Source.Width,height_px=result.Source.Height,width_mm=result.Source.WidthMm,height_mm=result.Source.HeightMm,
-                relief_max_mm=result.Settings.HeightMm,white_zero=0,white_max=65535,white_space="linear geometric height, no ICC transform",printer_calibrated=false,settings=result.Settings};
+                relief_max_mm=result.Settings.HeightMm,white_zero=0,white_max=65535,white_space="linear geometric height, no ICC transform",printer_calibrated=false,texture_pipeline=result.Settings.Texture==4?"AI stitch topology, masked tone separation, local relief and edge bevel":"legacy/raw",preview_lighting_in_print=false,settings=result.Settings};
             File.WriteAllText(Path.Combine(directory,"relief.json"),new JavaScriptSerializer().Serialize(manifest),Encoding.UTF8);
             File.WriteAllText(Path.Combine(directory,"README.txt"),"Прямая печать на TPU. Без зеркала.\r\nПорядок: WHITE-рельеф, цвет, выборочный CLEAR.\r\nВсе три файла имеют одинаковый размер, DPI и начало координат. Не подгоняйте их по отдельности.\r\nWHITE — линейные данные высоты: 0 = нет белого, максимум = "+EmbroideryRequest.F(result.Settings.HeightMm)+" мм в модели. Это не измеренная высота слоя принтера.\r\nПрофиль принтера/RIP ещё не откалиброван: связь значений с проходами и реальной высотой задаётся после тестовой шкалы. Не применяйте цветовой ICC-профиль к карте высоты и маске CLEAR.\r\n16-bit TIFF — мастер высоты; 8-bit PNG — совместимая копия. CLEAR — плотность маски, не высота.\r\nПроверьте совмещение, надписи, отверстия и пробную печать.\r\n",Encoding.UTF8);
         }

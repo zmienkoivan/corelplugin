@@ -42,13 +42,13 @@ internal static class TpuChecks
         Check(result.Frames.Take(3).All(f=>Math.Abs(f.WidthMm-source.WidthMm)<.001&&Math.Abs(f.HeightMm-source.HeightMm)<.001),"Maps cropped or scaled independently");
         Check(result.Frames.Take(3).Select(f=>EmbroideryImages.Load(f.Path).PixelWidth).Distinct().Count()==1,"Registered frame pixel widths differ");
         Check(source.Color.Where((v,i)=>i%4==3).Count(v=>v==0)>0&&source.White.Any(v=>v==0),"Counters or outer margin lost");
-        var settings=new TpuReliefSettings{HeightMm=.65,SmoothMm=0};var a=TpuReliefEngine.Render(source,settings,CancellationToken.None);
+        var settings=new TpuReliefSettings{Texture=0,HeightMm=.65,SmoothMm=0};var a=TpuReliefEngine.Render(source,settings,CancellationToken.None);
         settings.HeightMm=1.3;var b=TpuReliefEngine.Render(source,settings,CancellationToken.None);
         Check(a.Height.Zip(b.Height,(x,y)=>Math.Abs(x*2-y)<1e-6).All(v=>v),"Height slider does not change real mesh heights linearly");
         Check(a.Color.PixelWidth==a.White16.PixelWidth&&a.White16.PixelWidth==a.Clear.PixelWidth&&Math.Abs(a.Color.DpiX-a.White16.DpiX)<.01,"Export channel geometry differs");
         Check(a.White16.Format==PixelFormats.Gray16&&a.White8.Format==PixelFormats.Gray8,"Height master is not linear grayscale data");
         var originalColor=(byte[])source.Color.Clone();for(int i=0;i<source.Color.Length;i+=4)source.Color[i]=source.Color[i+1]=source.Color[i+2]=0;
-        var black=TpuReliefEngine.Render(source,new TpuReliefSettings{HeightMm=.65,SmoothMm=0},CancellationToken.None);source.Color=originalColor;
+        var black=TpuReliefEngine.Render(source,new TpuReliefSettings{Texture=0,HeightMm=.65,SmoothMm=0},CancellationToken.None);source.Color=originalColor;
         Check(a.Height.SequenceEqual(black.Height),"Black artwork becomes low relief through colour luminance");
         settings.ClearPercent=0;var c=TpuReliefEngine.Render(source,settings,CancellationToken.None);
         Check(c.Height.SequenceEqual(b.Height)&&Bytes(c.Clear).All(v=>v==0),"CLEAR changes relief geometry or does not disable accents");

@@ -22,7 +22,7 @@ namespace VanyaTools.Native
                 try
                 {
                     if(upload!=null)File.Copy(job.ReferencePath,upload);
-                    var input=job.Request.Input(upload!=null?"replicate-file:"+upload:null);
+                    var input=job.Input(upload!=null?"replicate-file:"+upload:null);
                     File.WriteAllText(job.StartedPath,DateTime.UtcNow.ToString("O"));
                     (worker??ReplicateWorkerClient.Run)(job.Request.Model,token,input,job.RawPath,progress,cancel,resumeOnly);
                 }
