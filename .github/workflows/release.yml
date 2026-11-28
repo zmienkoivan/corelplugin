@@ -137,6 +137,14 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/VanyaTools.EmbroideryChecks/VanyaTools.EmbroideryChecks.csproj --configuration Release
 
+      - name: Check sports kit batches and editable overlays
+        shell: pwsh
+        run: |
+          dotnet build tests/VanyaTools.SportsKitChecks/VanyaTools.SportsKitChecks.csproj --configuration Release -m:1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & tests/VanyaTools.SportsKitChecks/bin/Release/net48/VanyaTools.SportsKitChecks.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check update availability probe
         shell: pwsh
         run: dotnet run --project tests/VanyaTools.UpdateAvailabilityChecks/VanyaTools.UpdateAvailabilityChecks.csproj --configuration Release

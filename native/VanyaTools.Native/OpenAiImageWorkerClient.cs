@@ -12,6 +12,9 @@ namespace VanyaTools.Native
     {
         public static void Run(string model, string token, string prompt, string imagePath,
             string stylePath, string outputPath, Action<string> progress, CancellationToken cancellation)
+        {RunMany(model,token,prompt,String.IsNullOrEmpty(stylePath)?new[]{imagePath}:new[]{imagePath,stylePath},outputPath,"auto","high",progress,cancellation);}
+
+        internal static void RunMany(string model,string token,string prompt,string[] imagePaths,string outputPath,string size,string quality,Action<string> progress,CancellationToken cancellation)
         {
             cancellation.ThrowIfCancellationRequested();
             string cancelPath = outputPath + ".cancel";
@@ -23,7 +26,7 @@ namespace VanyaTools.Native
             string payload = serializer.Serialize(new Dictionary<string, object>
             {
                 ["token"] = token, ["model"] = model, ["prompt"] = prompt,
-                ["image_path"] = imagePath, ["style_path"] = stylePath,
+                ["image_paths"] = imagePaths,["size"]=size,["quality"]=quality,
                 ["output_path"] = outputPath, ["cancel_path"] = cancelPath
             });
             string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload));

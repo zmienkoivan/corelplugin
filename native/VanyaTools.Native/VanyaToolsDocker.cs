@@ -166,6 +166,7 @@ namespace VanyaTools.Native
             settings.Children.Add(DockerSettings.Format(filmRipSettings.CreateSettingsView(SetStatus), "Фотовывод · RIP"));
             settings.Children.Add(DockerSettings.Format(outlineSettings.CreateSettingsView(SetStatus), "Пресеты обводки ДТФ"));
             settings.Children.Add(aiTools.SettingsView);
+            settings.Children.Add(OpenAiImageSettings.View(SetStatus));
             settings.Children.Add(orderCards.SettingsView);
             settings.Children.Add(new DiagnosticTools(orderCards.DiagnosticConnection, aiTools.GetToken, SetStatus).SettingsView);
             Loaded += (_, __) =>
@@ -212,8 +213,8 @@ namespace VanyaTools.Native
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = stickerTools }));
             tabs.Items.Add(ThumbnailTabs.Create("Развёртка формы", ThumbnailTabs.Shirt,
                 Color.FromRgb(74, 114, 174),
-                new SublimationTab(SublimationInsertion.Import, (message, isError) => SetStatus(message, isError),
-                    SublimationInsertion.Capture, () => aiTools.GetToken())));
+                new TabControl{Items={new TabItem{Header="Форма · по шагам",Content=new SportsKitTab(SublimationInsertion.Capture,()=>aiTools.GetToken(),OpenAiImageSettings.Token,SetStatus)},
+                    new TabItem{Header="Отдельная деталь",Content=new SublimationTab(SublimationInsertion.Import, (message, isError) => SetStatus(message, isError),SublimationInsertion.Capture, () => aiTools.GetToken())}}}));
             tabs.Items.Add(ThumbnailTabs.Create("Раскладка спортформы", ThumbnailTabs.SportLayout,
                 Color.FromRgb(54, 126, 132),
                 new SportLayoutTab((message, isError) => SetStatus(message, isError))));

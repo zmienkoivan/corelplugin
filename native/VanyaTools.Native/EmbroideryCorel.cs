@@ -8,7 +8,8 @@ namespace VanyaTools.Native
 {
     internal static class EmbroideryCorel
     {
-        internal static void Insert(EmbroideryFrame frame)
+        internal static void Insert(EmbroideryFrame frame)=>Insert(frame,null);
+        internal static void Insert(EmbroideryFrame frame,string layerName)
         {
             if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) throw new InvalidOperationException("Вставка вышивки должна выполняться в основном потоке Corel.");
             if (!frame.CanInsert || !File.Exists(frame.Path) || frame.WidthMm <= 0 || frame.HeightMm <= 0) throw new InvalidOperationException("Проверьте готовый кадр перед вставкой.");
@@ -25,7 +26,7 @@ namespace VanyaTools.Native
                 if (selection != null && Convert.ToInt32(selection.Count) > 0)
                 { left = Convert.ToDouble(selection.RightX) + 10; top = Convert.ToDouble(selection.TopY); }
                 doc.BeginCommandGroup("Vanya Tools · " + frame.Title); started = true;
-                layer = page.CreateLayer("Vanya · Вышивка · " + frame.Title);
+                layer = page.CreateLayer(layerName??("Vanya · Вышивка · " + frame.Title));
                 layer.Visible = true; layer.Editable = true; layer.Printable = true;
                 object target = layer, options = app.CreateStructImportOptions();
                 dynamic filter = target.GetType().InvokeMember("ImportEx", BindingFlags.InvokeMethod, null, target,

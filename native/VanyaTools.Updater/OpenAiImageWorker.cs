@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -12,33 +13,36 @@ namespace VanyaTools.Updater
     // Keep API credentials and network requests out of the CorelDRAW process.
     internal static class OpenAiImageWorker
     {
-        public static int Run()
+        public static int Run()=>Run(null);
+        internal static int Run(Func<HttpWebRequest> createRequest,TextReader input=null)
         {
             Console.InputEncoding = Encoding.UTF8;
             Console.OutputEncoding = Encoding.UTF8;
             var serializer = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
             string cancelPath = null;
+            OpenAiImageReceipt receipt=null;string outputPath=null;
             try
             {
                 ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                 var job = serializer.Deserialize<Dictionary<string, object>>(
-                    Encoding.UTF8.GetString(Convert.FromBase64String(Console.In.ReadToEnd().Trim())));
+                    Encoding.UTF8.GetString(Convert.FromBase64String((input??Console.In).ReadToEnd().Trim())));
                 if (job == null) throw new InvalidDataException("Пустой запрос OpenAI.");
                 string token = Required(job, "token");
                 string model = Required(job, "model");
                 string prompt = Required(job, "prompt");
-                string imagePath = Required(job, "image_path");
-                string outputPath = Required(job, "output_path");
+                outputPath = Required(job, "output_path");
                 cancelPath = Required(job, "cancel_path");
-                string stylePath = job.ContainsKey("style_path") ? Convert.ToString(job["style_path"]) : null;
-                if (!File.Exists(imagePath)) throw new FileNotFoundException("Не найден PNG выделения.", imagePath);
-                if (!String.IsNullOrEmpty(stylePath) && !File.Exists(stylePath))
-                    throw new FileNotFoundException("Не найден образец стиля.", stylePath);
                 if (File.Exists(outputPath) && new FileInfo(outputPath).Length > 0)
                 { Reply(serializer, true, null, false); return 0; }
+                string[] paths;
+                if(job.TryGetValue("image_paths",out object many)&&many is IList list)paths=list.Cast<object>().Select(Convert.ToString).ToArray();
+                else paths=new[]{Required(job,"image_path"),job.ContainsKey("style_path")?Convert.ToString(job["style_path"]):null}.Where(p=>!String.IsNullOrWhiteSpace(p)).ToArray();
+                string size=job.ContainsKey("size")?Convert.ToString(job["size"]):"auto",quality=job.ContainsKey("quality")?Convert.ToString(job["quality"]):"high";
+                Validate(paths,size,quality);
                 CheckCancelled(cancelPath);
+                receipt=OpenAiImageReceipt.Before(outputPath,OpenAiImageReceipt.Hash(model,prompt,size,quality,paths));
                 Console.Error.WriteLine("PROGRESS:sending");
-                var request = (HttpWebRequest)WebRequest.Create("https://api.openai.com/v1/images/edits");
+                var request = createRequest!=null?createRequest():(HttpWebRequest)WebRequest.Create("https://api.openai.com/v1/images/edits");
                 request.Method = "POST";
                 request.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
                 request.Timeout = 10 * 60 * 1000;
@@ -52,11 +56,11 @@ namespace VanyaTools.Updater
                     {
                         Field(body, boundary, "model", model);
                         Field(body, boundary, "prompt", prompt);
-                        Field(body, boundary, "quality", "high");
-                        Field(body, boundary, "size", "auto");
+                        Field(body, boundary, "quality", quality);
+                        Field(body, boundary, "size", size);
+                        Field(body, boundary, "n", "1");
                         Field(body, boundary, "output_format", "png");
-                        Image(body, boundary, imagePath, "source.png");
-                        if (!String.IsNullOrEmpty(stylePath)) Image(body, boundary, stylePath, "style.png");
+                        for(int index=0;index<paths.Length;index++)Image(body,boundary,paths[index],"reference-"+(index+1)+".png");
                         Write(body, "--" + boundary + "--\r\n");
                     }
                     CheckCancelled(cancelPath);
@@ -65,7 +69,6 @@ namespace VanyaTools.Updater
                     using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                     {
                         string json = reader.ReadToEnd();
-                        CheckCancelled(cancelPath);
                         var data = serializer.Deserialize<Dictionary<string, object>>(json);
                         var images = data != null && data.ContainsKey("data") ? data["data"] as IList : null;
                         var image = images != null && images.Count > 0 ? images[0] as Dictionary<string, object> : null;
@@ -75,10 +78,11 @@ namespace VanyaTools.Updater
                             throw new InvalidDataException("OpenAI не вернул изображение.");
                         Console.Error.WriteLine("PROGRESS:downloading");
                         byte[] bytes = Convert.FromBase64String(encoded);
-                        if (bytes.Length == 0) throw new InvalidDataException("OpenAI вернул пустое изображение.");
+                        if (bytes.Length < 8 || !bytes.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10})) throw new InvalidDataException("OpenAI не вернул корректный PNG.");
                         File.WriteAllBytes(outputPath + ".part", bytes);
                         if (File.Exists(outputPath)) File.Replace(outputPath + ".part", outputPath, null);
                         else File.Move(outputPath + ".part", outputPath);
+                        receipt.Status="complete";receipt.RequestId=response.Headers["x-request-id"];receipt.Save(outputPath);
                     }
                 }
                 Reply(serializer, true, null, false);
@@ -86,11 +90,30 @@ namespace VanyaTools.Updater
             }
             catch (Exception ex)
             {
+                if(receipt!=null&&outputPath!=null)
+                {
+                    var response=(ex as WebException)?.Response as HttpWebResponse;
+                    if(response!=null&&OpenAiImageReceipt.Rejected((int)response.StatusCode))receipt.Status="rejected";
+                    else receipt.Status="unknown";
+                    try{receipt.Save(outputPath);}catch(IOException){}catch(UnauthorizedAccessException){}
+                }
                 bool cancelled = !String.IsNullOrEmpty(cancelPath) && File.Exists(cancelPath);
                 string message = cancelled ? "Операция отменена." : ApiError(ex);
                 Reply(serializer, false, message, cancelled);
                 return 1;
             }
+        }
+
+        internal static void Validate(string[] paths,string size,string quality)
+        {
+            if(paths==null||paths.Length<1||paths.Length>16)throw new InvalidDataException("Нужно от 1 до 16 референсов OpenAI.");
+            long total=0;foreach(string path in paths){var file=new FileInfo(path);if(!file.Exists||file.Length==0||file.Length>50L*1024*1024)throw new InvalidDataException("Не найден референс или его размер превышает 50 МБ.");total+=file.Length;}
+            if(total>100L*1024*1024)throw new InvalidDataException("Суммарный размер референсов больше 100 МБ.");
+            if(!new[]{"low","medium","high","xhigh","max","auto"}.Contains(quality))throw new InvalidDataException("Неверное качество OpenAI.");
+            if(size=="auto")return;var match=System.Text.RegularExpressions.Regex.Match(size??"",@"^(\d{3,4})x(\d{3,4})$");
+            if(!match.Success)throw new InvalidDataException("Неверный размер OpenAI.");
+            int w=Int32.Parse(match.Groups[1].Value),h=Int32.Parse(match.Groups[2].Value);long pixels=(long)w*h;
+            if(w%16!=0||h%16!=0||w>3840||h>3840||w>h*3||h>w*3||pixels<655360||pixels>8294400)throw new InvalidDataException("Размер OpenAI должен быть кратен 16, до 3840 px по стороне и до 8,29 Мп.");
         }
 
         private static string Required(Dictionary<string, object> values, string key)
