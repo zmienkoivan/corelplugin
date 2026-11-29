@@ -116,6 +116,8 @@ namespace VanyaTools.Native
                 glass = p.Glass.ToArray(),
                 flatParts = fabrication.Parts.Select(q => new { q.Id, q.MarkCode, q.Kind, q.CellId, q.Length, q.Thickness,
                     minX = q.Bounds.X, minY = q.Bounds.Y, flatWidth = q.Bounds.Width, flatHeight = q.Bounds.Height,
+                    marking = new { feature = q.MarkFeature, kind = q.MarkKind, x = q.Mark.X, y = q.Mark.Y, height = q.MarkTextHeight,
+                        angle = q.MarkAngle, coveringPart = q.MarkCoveringPart, font = "Vanya Draft Single Stroke", operation = "vector-mark" },
                     bends = q.Bends.Select(l => new { l.Id, x1 = l.A.X, y1 = l.A.Y, x2 = l.B.X, y2 = l.B.Y, l.Instruction }).ToArray(),
                     tabs = q.Tabs.Select(t => new { t.Id, t.Kind, t.Mate }).ToArray(),
                     cuts = q.Cuts.Select(t => new { t.Id, t.Kind, t.Mate }).ToArray() }).ToArray(),

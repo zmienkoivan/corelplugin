@@ -58,6 +58,10 @@ namespace VanyaTools.Native
         public readonly List<LoftFlatFeature> Cuts = new List<LoftFlatFeature>();
         public readonly List<LoftFlatLine> Bends = new List<LoftFlatLine>();
         public Point Mark;
+        public Geometry MarkGeometry;
+        public string MarkFeature, MarkKind, MarkCoveringPart;
+        public double MarkTextHeight, MarkAngle;
+        public readonly List<LoftMarkZone> MarkZones = new List<LoftMarkZone>();
         public void Finish()
         {
             Geometry g = Base;
@@ -201,6 +205,7 @@ namespace VanyaTools.Native
             foreach (var p in f.Parts) p.Finish();
             f.CheckCutConflicts();
             LoftPartCatalog.Assign(f);
+            LoftPartitionMarking.Assign(f);
             f.Notes.Add("Рама: вставить горизонтали в приподнятом положении и опустить на " + LoftPartitionModel.F(o.JointTravel) + " мм.");
             f.Notes.Add(o.PerimeterWallFacing ? "Периметр открыт к основанию: боковые стойки к стенам, нижние профили к полу, верхние к потолку. Внутренние швеллеры открыты назад. Зацепы крайних профилей учитывают этот поворот." : "Швеллеры открыты назад (режим совместимости с прежней моделью).");
             f.Notes.Add("Короткие стойки над дверью входят прямыми установочными шипами в перемычку и удерживаются собранным верхним поясом; их шипы не загибать.");
@@ -466,6 +471,22 @@ namespace VanyaTools.Native
                 for (int i = 0; i < pts.Count; i++) { var q = pts[(i + 1) % pts.Count]; sum += pts[i].X * q.Y - q.X * pts[i].Y; }
                 yield return sum / 2;
             }
+        }
+        public static double Length(Geometry g)
+        {
+            double length = 0;
+            foreach (var fig in g.GetFlattenedPathGeometry(.001, ToleranceType.Absolute).Figures)
+            {
+                var current = fig.StartPoint;
+                foreach (var segment in fig.Segments)
+                {
+                    if (segment is LineSegment line) { length += (line.Point - current).Length; current = line.Point; }
+                    else if (segment is PolyLineSegment poly) foreach (var point in poly.Points)
+                    { length += (point - current).Length; current = point; }
+                }
+                if (fig.IsClosed) length += (fig.StartPoint - current).Length;
+            }
+            return length;
         }
         public static string Path(Geometry g)
         {

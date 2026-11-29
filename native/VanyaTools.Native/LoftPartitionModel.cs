@@ -20,6 +20,7 @@ namespace VanyaTools.Native
         public double KFactor { get; set; } = 0.4;
         public double HorizontalOffset { get; set; } = 5;
         public bool PerimeterWallFacing { get; set; } = true;
+        public bool LeftWallFacing { get; set; } = true;
         public double SlotClearance { get; set; } = 0.2;
         public double JointTravel { get; set; } = 3.5;
         public double JointTabWidth { get; set; } = 18;
@@ -43,6 +44,9 @@ namespace VanyaTools.Native
         public double NestSheetHeight { get; set; } = 3000;
         public double NestGap { get; set; } = 2;
         public double NestMargin { get; set; } = 10;
+        public double MarkHeight { get; set; } = 2.5;
+        public double MarkPostHeight { get; set; } = 6;
+        public double MarkEdgeInset { get; set; } = .35;
         public bool DoorEnabled { get; set; } = true;
         public bool AlignTopRowWithDoor { get; set; }
         public double DoorWidth { get; set; } = 800;
@@ -130,23 +134,24 @@ namespace VanyaTools.Native
             var o = input.Copy(); o.AutoTopColumns = o.FitDoorToColumns = false;
             if (o.TotalColumns < 1 || o.TotalColumns > 20) throw new InvalidOperationException("Всего столбцов: целое число от 1 до 20.");
             double outer = o.PerimeterWallFacing ? o.VerticalDepth : o.VerticalFace;
-            double common = (o.Width - 2 * outer - (o.TotalColumns - 1) * o.VerticalFace) / o.TotalColumns;
+            double leftOuter = o.PerimeterWallFacing && o.LeftWallFacing ? o.VerticalDepth : o.VerticalFace;
+            double common = (o.Width - leftOuter - outer - (o.TotalColumns - 1) * o.VerticalFace) / o.TotalColumns;
             if (Double.IsNaN(common) || Double.IsInfinity(common) || common < 1) throw new InvalidOperationException("Недостаточно места для выбранного числа общих столбцов.");
             if (!o.DoorEnabled) { o.LeftColumns = o.TotalColumns; var full = BuildCore(o); full.Options.AutoTopColumns = true; full.Options.FitDoorToColumns = input.FitDoorToColumns; return full; }
             Range(o.DoorWidth, 1, o.Width, "Ширина дверного проёма");
             Range(o.RequestedDoorWidth, 1, o.Width, "Желаемая ширина проёма");
             Range(o.DoorX, 0, o.Width - o.DoorWidth, "Положение дверного проёма");
             bool wallLeft = Math.Abs(o.DoorX) < Eps, wallRight = Math.Abs(o.DoorX + o.DoorWidth - o.Width) < Eps;
-            double border = (wallLeft ? outer : 0) + (wallRight ? outer : 0), pitch = common + o.VerticalFace;
+            double border = (wallLeft ? leftOuter : 0) + (wallRight ? outer : 0), pitch = common + o.VerticalFace;
             double desired = input.FitDoorToColumns ? o.RequestedDoorWidth : o.DoorWidth;
             o.TopColumns = Math.Max(1, Math.Min(o.TotalColumns, (int)Math.Round((desired - border + o.VerticalFace) / pitch, MidpointRounding.AwayFromZero)));
-            int minLeft = !input.FitDoorToColumns && o.DoorX > outer + Eps ? 1 : 0;
+            int minLeft = !input.FitDoorToColumns && o.DoorX > leftOuter + Eps ? 1 : 0;
             int minRight = !input.FitDoorToColumns && o.DoorX + o.DoorWidth < o.Width - outer - Eps ? 1 : 0;
             if (o.TotalColumns <= minLeft + minRight) throw new InvalidOperationException("Добавьте общие столбцы: нужны ячейки слева, справа и над дверью.");
             o.TopColumns = Math.Min(o.TopColumns, o.TotalColumns - minLeft - minRight);
             int remaining = o.TotalColumns - o.TopColumns;
             double doorSpan = o.TopColumns * common + (o.TopColumns - 1) * o.VerticalFace + border;
-            int leftCount = wallLeft ? 0 : wallRight ? remaining : (int)Math.Round((o.DoorX + o.DoorWidth / 2 - doorSpan / 2 - outer) / pitch, MidpointRounding.AwayFromZero);
+            int leftCount = wallLeft ? 0 : wallRight ? remaining : (int)Math.Round((o.DoorX + o.DoorWidth / 2 - doorSpan / 2 - leftOuter) / pitch, MidpointRounding.AwayFromZero);
             leftCount = Math.Max(minLeft, Math.Min(remaining - minRight, leftCount));
             o.LeftColumns = Math.Max(1, leftCount); o.RightColumns = Math.Max(1, remaining - leftCount); o.TopWidths = "";
             if (input.FitDoorToColumns)
@@ -154,7 +159,7 @@ namespace VanyaTools.Native
                 if (!String.IsNullOrWhiteSpace(o.LeftWidths) || !String.IsNullOrWhiteSpace(o.RightWidths))
                     throw new InvalidOperationException("Для подгонки проёма очистите списки ширин слева/справа или снимите галочку «Выровнять проём по сетке».");
                 o.DoorWidth = doorSpan;
-                o.DoorX = wallLeft ? 0 : wallRight ? o.Width - doorSpan : outer + leftCount * pitch;
+                o.DoorX = wallLeft ? 0 : wallRight ? o.Width - doorSpan : leftOuter + leftCount * pitch;
             }
             var matched = BuildCore(o);
             matched.Options.AutoTopColumns = true; matched.Options.FitDoorToColumns = input.FitDoorToColumns;
@@ -174,6 +179,7 @@ namespace VanyaTools.Native
             Range(o.HorizontalDepth, o.SheetThickness + 0.001, Math.Min(500, o.Height / 3), "Глубина горизонтали");
             Range(o.GlassThickness, 0, 50, "Толщина стекла");
             double v = o.VerticalFace, h = o.HorizontalFace, outerV = o.PerimeterWallFacing ? o.VerticalDepth : o.VerticalFace;
+            double leftV = o.PerimeterWallFacing && o.LeftWallFacing ? o.VerticalDepth : o.VerticalFace;
             bool wallLeft = false, wallRight = false;
             if (o.DoorEnabled)
             {
@@ -184,6 +190,7 @@ namespace VanyaTools.Native
                 if (Math.Abs(o.DoorX + o.DoorWidth - o.Width) < Eps) o.DoorX = o.Width - o.DoorWidth;
                 wallLeft = o.DoorX == 0;
                 wallRight = Math.Abs(o.DoorX + o.DoorWidth - o.Width) < Eps;
+                if (wallLeft && !o.LeftWallFacing) throw new InvalidOperationException("У свободного левого края дверному проёму нужна отдельная стойка: задайте отступ.");
                 p.Door = new Rect(o.DoorX, 0, o.DoorWidth, o.DoorHeight);
             }
             // At a wall, retain the outside post only ABOVE the door header.
@@ -191,7 +198,7 @@ namespace VanyaTools.Native
             double leftBottom = wallLeft ? o.DoorHeight + h : 0;
             double rightBottom = wallRight ? o.DoorHeight + h : 0;
             var left = p.Add("V-L", wallLeft ? "Левая стойка над дверью" : "Левая крайняя стойка",
-                true, 0, leftBottom, outerV, o.Height - leftBottom);
+                true, 0, leftBottom, leftV, o.Height - leftBottom);
             var right = p.Add("V-R", wallRight ? "Правая стойка над дверью" : "Правая крайняя стойка",
                 true, o.Width - outerV, rightBottom, outerV, o.Height - rightBottom);
             if (!o.DoorEnabled)
@@ -200,7 +207,7 @@ namespace VanyaTools.Native
                     o.LeftWidths, o.RowHeights, null);
                 p.Complete(); return p;
             }
-            var dl = wallLeft || Math.Abs(o.DoorX - outerV) < Eps ? left :
+            var dl = wallLeft || Math.Abs(o.DoorX - leftV) < Eps ? left :
                 p.Add("V-DL", "Левая дверная стойка", true, o.DoorX - v, 0, v, o.Height);
             var dr = wallRight || Math.Abs(o.DoorX + o.DoorWidth - (o.Width - outerV)) < Eps ? right :
                 p.Add("V-DR", "Правая дверная стойка", true, o.DoorX + o.DoorWidth, 0, v, o.Height);
@@ -226,7 +233,7 @@ namespace VanyaTools.Native
             foreach (var m in Members)
             {
                 if (!Options.PerimeterWallFacing) continue;
-                if (m.Id == "V-L") m.Orientation = "wall-left";
+                if (m.Id == "V-L" && Options.LeftWallFacing) m.Orientation = "wall-left";
                 else if (m.Id == "V-R") m.Orientation = "wall-right";
                 else if (!m.Vertical && Math.Abs(m.Y) < Eps) m.Orientation = "wall-bottom";
                 else if (!m.Vertical && Math.Abs(m.Y + m.Height - Options.Height) < Eps) m.Orientation = "wall-top";

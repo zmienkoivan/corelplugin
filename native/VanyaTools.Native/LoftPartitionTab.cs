@@ -19,7 +19,7 @@ namespace VanyaTools.Native
         private readonly Action<string, bool> _status;
         private readonly Dictionary<string, TextBox> _fields = new Dictionary<string, TextBox>();
         private readonly Dictionary<string, TextBlock> _labels = new Dictionary<string, TextBlock>();
-        private readonly CheckBox _door, _alignTop, _perimeterWall, _autoTopColumns, _fitDoor;
+        private readonly CheckBox _door, _alignTop, _perimeterWall, _leftWall, _autoTopColumns, _fitDoor;
         private readonly Image _preview;
         private readonly TextBlock _summary;
         private readonly ScrollViewer _settingsScroll;
@@ -29,7 +29,7 @@ namespace VanyaTools.Native
         private readonly StackPanel _doorFields, _rightFields, _topFields;
         private readonly DispatcherTimer _timer;
         private LoftPartitionModel _model;
-        private bool _ready, _busy;
+        private bool _ready, _busy, _previewDocked = true;
         private int _revision;
         private string _folder;
 
@@ -55,7 +55,7 @@ namespace VanyaTools.Native
             // Only the detailed settings scroll; the drawing and grid counters stay in place.
             Action resizePreview = () =>
             {
-                if (root.ActualHeight <= 0) return;
+                if (!_previewDocked || root.ActualHeight <= 0) return;
                 double controlsHeight = fixedPanel.ActualHeight - _preview.ActualHeight;
                 _preview.Height = Math.Max(90, Math.Min(360, root.ActualHeight - footer.ActualHeight - controlsHeight - 70));
             };
@@ -129,6 +129,8 @@ namespace VanyaTools.Native
             var profiles = Section(details, "Профили и стекло · мм", false);
             _perimeterWall = new CheckBox { Content = "Периметр открыт к стенам, полу и потолку", IsChecked = true, Margin = new Thickness(0, 2, 0, 7) };
             _perimeterWall.Checked += (_, __) => Changed(); _perimeterWall.Unchecked += (_, __) => Changed(); profiles.Children.Add(_perimeterWall);
+            _leftWall = new CheckBox { Content = "Левая стойка крепится к стене", IsChecked = true, Margin = new Thickness(0, 0, 0, 7) };
+            _leftWall.Checked += (_, __) => Changed(); _leftWall.Unchecked += (_, __) => Changed(); profiles.Children.Add(_leftWall);
             Field(profiles, "SheetThickness", "Толщина листа");
             Field(profiles, "VerticalFace", "Вертикаль: лицевая ширина");
             Field(profiles, "VerticalDepth", "Вертикаль: наружная глубина");
@@ -164,6 +166,11 @@ namespace VanyaTools.Native
             Field(mounts, "MountHoleEndInset", "Отступ от торца, мм");
 
             var output = Section(details, "Развёртки и проект", false);
+            var marking = Section(details, "Маркировка", false);
+            Field(marking, "MarkHeight", "Высота кода, мм");
+            Field(marking, "MarkPostHeight", "Код стойки, мм");
+            Field(marking, "MarkEdgeInset", "Отступ от кромки, мм");
+            marking.ToolTip = "Стойки — в зоне, закрытой горизонталью. Остальные коды — на язычках. Высота подгоняется по свободному металлу.";
             _frameCut = Button("Только рама", async (_, __) => await OpenFlats(false)); output.Children.Add(_frameCut);
             _beadCut = Button("Только штапики и упоры", async (_, __) => await OpenFlats(true)); output.Children.Add(_beadCut);
             _section = Button("Разрез стекла", (_, __) => Safe(OpenSection)); output.Children.Add(_section);
@@ -182,10 +189,22 @@ namespace VanyaTools.Native
             _ready = true; Update();
         }
 
+        internal Image DetachPreview()
+        {
+            if (_previewDocked)
+            {
+                _previewDocked = false;
+                ((Panel)_preview.Parent).Children.Remove(_preview);
+                _preview.Height = Double.NaN;
+                _preview.Margin = new Thickness(12);
+            }
+            return _preview;
+        }
         private LoftPartitionOptions Options()
         {
             var o = new LoftPartitionOptions { DoorEnabled = _door.IsChecked == true,
                 AlignTopRowWithDoor = _alignTop.IsChecked == true, PerimeterWallFacing = _perimeterWall.IsChecked == true,
+                LeftWallFacing = _leftWall.IsChecked == true,
                 AutoTopColumns = _autoTopColumns.IsChecked == true, FitDoorToColumns = _fitDoor.IsChecked == true };
             foreach (var entry in _fields)
             {
@@ -367,6 +386,11 @@ namespace VanyaTools.Native
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Параметры перегородки", Filter = "Проект перегородки|model.json|JSON|*.json" };
             if (dialog.ShowDialog() != true) return;
             var o = LoftPartitionOutput.Load(dialog.FileName);
+            ApplyOptions(o);
+            _status("Параметры перегородки загружены.", false);
+        }
+        internal void ApplyOptions(LoftPartitionOptions o)
+        {
             _ready = false;
             try
             {
@@ -378,11 +402,11 @@ namespace VanyaTools.Native
                 _door.IsChecked = o.DoorEnabled;
                 _alignTop.IsChecked = o.AlignTopRowWithDoor;
                 _perimeterWall.IsChecked = o.PerimeterWallFacing;
+                _leftWall.IsChecked = o.LeftWallFacing;
                 _autoTopColumns.IsChecked = o.AutoTopColumns;
                 _fitDoor.IsChecked = o.FitDoorToColumns;
             }
             finally { _ready = true; Update(); }
-            _status("Параметры перегородки загружены.", false);
         }
         private void Safe(Action action)
         {
@@ -489,11 +513,12 @@ namespace VanyaTools.Native
         internal static DrawingImage Preview(LoftPartitionModel p)
         {
             var o = p.Options;
+            double labelScale = Math.Min(1, Math.Min(o.Width, o.Height) / 2500);
             var group = new DrawingGroup();
             using (var dc = group.Open())
             {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, o.Width + 200, o.Height + 240));
-                double ox = 120, oy = 140;
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, o.Width + 200 * labelScale, o.Height + 240 * labelScale));
+                double ox = 120 * labelScale, oy = 140 * labelScale;
                 foreach (var c in p.Cells)
                     dc.DrawRectangle(Brushes.LightBlue, null, new Rect(ox + c.X, oy + o.Height - c.Y - c.Height, c.Width, c.Height));
                 foreach (var m in p.Members)
@@ -505,15 +530,15 @@ namespace VanyaTools.Native
                 }
                 foreach (var c in p.Cells.Where(c => c.Width >= 160 && c.Height >= 140))
                     Label(dc, c.Zone + c.Column + "/" + c.Row, ox + c.X + c.Width / 2,
-                        oy + o.Height - c.Y - c.Height / 2, Math.Min(90, c.Width / 4));
-                Label(dc, LoftPartitionModel.F(o.Width) + " мм", ox + o.Width / 2, 65, 90);
-                dc.PushTransform(new RotateTransform(-90, 50, oy + o.Height / 2));
-                Label(dc, LoftPartitionModel.F(o.Height) + " мм", 50, oy + o.Height / 2, 90); dc.Pop();
+                        oy + o.Height - c.Y - c.Height / 2, Math.Min(90 * labelScale, c.Width / 4));
+                Label(dc, LoftPartitionModel.F(o.Width) + " мм", ox + o.Width / 2, 65 * labelScale, 90 * labelScale);
+                dc.PushTransform(new RotateTransform(-90, 50 * labelScale, oy + o.Height / 2));
+                Label(dc, LoftPartitionModel.F(o.Height) + " мм", 50 * labelScale, oy + o.Height / 2, 90 * labelScale); dc.Pop();
                 if (o.DoorEnabled && o.DoorWidth >= 250)
                 {
-                    Label(dc, "Проём", ox + o.DoorX + o.DoorWidth / 2, oy + o.Height - o.DoorHeight / 2 - 80, 85);
+                    Label(dc, "Проём", ox + o.DoorX + o.DoorWidth / 2, oy + o.Height - o.DoorHeight / 2 - 80 * labelScale, 85 * labelScale);
                     Label(dc, LoftPartitionModel.F(o.DoorWidth) + " × " + LoftPartitionModel.F(o.DoorHeight),
-                        ox + o.DoorX + o.DoorWidth / 2, oy + o.Height - o.DoorHeight / 2 + 55, 75);
+                        ox + o.DoorX + o.DoorWidth / 2, oy + o.Height - o.DoorHeight / 2 + 55 * labelScale, 75 * labelScale);
                 }
             }
             group.Freeze(); return new DrawingImage(group);
