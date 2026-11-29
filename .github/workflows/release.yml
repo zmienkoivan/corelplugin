@@ -205,7 +205,7 @@ jobs:
         timeout-minutes: 15
         shell: powershell
         run: |
-          foreach ($script in @('Test-LoftPartition.ps1', 'Test-LoftPartitionFabrication.ps1', 'Test-LoftPartitionNest3D.ps1', 'Test-LoftPartition3DView.ps1', 'Test-LoftPartitionRendering.ps1')) {
+          foreach ($script in @('Test-LoftPartition.ps1', 'Test-LoftPartitionFabrication.ps1', 'Test-LoftPartitionNesting.ps1', 'Test-LoftPartitionNest3D.ps1', 'Test-LoftPartition3DView.ps1', 'Test-LoftPartitionRendering.ps1')) {
             powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path 'scripts' $script)
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

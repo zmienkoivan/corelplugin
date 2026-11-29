@@ -228,6 +228,46 @@ $themeType = $assembly.GetType('VanyaTools.Native.DockerTheme', $true)
 $dark = $themeType.GetField('_dark', [Reflection.BindingFlags]'Static,NonPublic')
 if ($dark) { $dark.SetValue($null, $false); $null = $themeType.GetMethod('Apply').Invoke($null, @($tabHost)) }
 Render $tabHost 380 920 (Join-Path $OutputDirectory 'tab-preview.png')
+# The preview, grid counters and primary actions stay fixed while only details scroll.
+$settings = Field '_settingsScroll'
+$preview = Field '_preview'
+$sheetSettings = Field '_sheetSettings'
+Check (-not $sheetSettings.IsExpanded) 'Sheet settings clutter the initial view'
+function ExpandSections($node, [bool]$expanded) {
+    if ($node -is [Windows.Controls.Expander]) { $node.IsExpanded = $expanded }
+    if ($node -is [Windows.DependencyObject]) {
+        foreach ($child in [Windows.LogicalTreeHelper]::GetChildren($node)) { ExpandSections $child $expanded }
+    }
+}
+foreach ($size in @(@(380,920), @(280,520))) {
+    Render $tabHost $size[0] $size[1] (Join-Path $OutputDirectory "tab-$($size[0])-top.png")
+    $before = $preview.TranslatePoint([Windows.Point]::new(0,0), $tab)
+    ExpandSections $settings.Content $true
+    $tabHost.UpdateLayout(); $settings.ScrollToEnd(); $tabHost.UpdateLayout()
+    Check ($settings.VerticalOffset -gt 0) 'Settings did not scroll in constrained viewport'
+    $after = $preview.TranslatePoint([Windows.Point]::new(0,0), $tab)
+    Near $before.X $after.X; Near $before.Y $after.Y
+    Check ($preview.ActualHeight -ge 90) 'Pinned preview collapsed'
+    foreach ($control in @($fields['TotalColumns'], $fields['Rows'], (Field '_threeD'), (Field '_draw'), (Field '_save'))) {
+        $point = $control.TranslatePoint([Windows.Point]::new(0,0), $tab)
+        Check ($point.Y -ge 0 -and $point.Y+$control.ActualHeight -le $tab.ActualHeight+.1) 'Quick controls outside viewport'
+        $parent=$control.Parent
+        while ($parent) { Check ($parent -ne $settings) 'Quick control scrolls with details'; $parent=[Windows.LogicalTreeHelper]::GetParent($parent) }
+    }
+    Render $tabHost $size[0] $size[1] (Join-Path $OutputDirectory "tab-$($size[0])-scrolled.png")
+    ExpandSections $settings.Content $false
+    $settings.ScrollToTop(); $tabHost.UpdateLayout()
+    $sheetSettings.IsExpanded=$true
+    Render $tabHost $size[0] $size[1] (Join-Path $OutputDirectory "tab-$($size[0])-sheet.png")
+    Check ($preview.ActualHeight -ge 90) 'Opening sheet controls hides the preview'
+    foreach ($control in @($fields['NestSheetWidth'],$fields['NestSheetHeight'],(Field '_nest'))) {
+        $point=$control.TranslatePoint([Windows.Point]::new(0,0),$tab)
+        $gridPoint=$fields['Rows'].TranslatePoint([Windows.Point]::new(0,0),$tab)
+        Check ($point.Y -gt $gridPoint.Y -and $point.Y+$control.ActualHeight -le $tab.ActualHeight+.1) 'Sheet controls are not visible at the bottom'
+    }
+    $sheetSettings.IsExpanded=$false; $tabHost.UpdateLayout()
+}
+Render $tabHost 380 920 (Join-Path $OutputDirectory 'tab-preview.png')
 if ($dark) {
     $dark.SetValue($null, $true); $null = $themeType.GetMethod('Apply').Invoke($null, @($tabHost))
     Render $tabHost 380 920 (Join-Path $OutputDirectory 'tab-preview-dark.png')

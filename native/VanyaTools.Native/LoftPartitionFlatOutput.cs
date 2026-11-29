@@ -55,8 +55,11 @@ namespace VanyaTools.Native
         }
         public static XDocument NestOverview(LoftNestLayout layout, bool technical)
         {
-            double width = layout.Sheets.Max(s => s.Width), height = layout.Sheets.Sum(s => s.Height + 30) - 30;
+            double header = technical ? 28 : 0;
+            double width = layout.Sheets.Max(s => s.Width), height = layout.Sheets.Sum(s => s.Height + header + 30) - 30;
             var root = Root(width, height, "Обзор раскладки по листам · 1:1 мм");
+            var sheets = technical ? Layer("SHEET-NOT-CUT", "#607d8b") : null;
+            if (technical) root.Add(sheets);
             var cut = Layer("CUT", "#ff0000"); root.Add(cut);
             var bends = technical ? Layer("BEND-NOT-CUT", "#d65a17") : null;
             var marks = technical ? Layer("MARK-NOT-CUT", "#20713b") : null;
@@ -64,12 +67,20 @@ namespace VanyaTools.Native
             double y = 0;
             foreach (var sheet in layout.Sheets)
             {
+                if (technical)
+                {
+                    Text(sheets, 10, y + 18, "Лист " + sheet.Number + " · " + N(sheet.Width) + " × " + N(sheet.Height) +
+                        " мм · деталей: " + sheet.Placements.Count, 10, false, "#445b6b");
+                    sheets.Add(new XElement(Svg + "rect", new XAttribute("x", "0"), new XAttribute("y", N(y + header)),
+                        new XAttribute("width", N(sheet.Width)), new XAttribute("height", N(sheet.Height)),
+                        new XAttribute("stroke-width", "0.4"), new XAttribute("stroke-dasharray", "8 4")));
+                }
                 foreach (var placement in sheet.Placements)
                 {
-                    var matrix = placement.Transform; matrix.Translate(0, y);
+                    var matrix = placement.Transform; matrix.Translate(0, y + header);
                     Draw(cut, bends, marks, placement.Part, Transform(matrix));
                 }
-                y += sheet.Height + 30;
+                y += sheet.Height + header + 30;
             }
             return new XDocument(root);
         }
@@ -156,7 +167,7 @@ namespace VanyaTools.Native
                 "Столбцы слева направо, ряды снизу вверх при взгляде с лица. Обратную сторону не перенумеровывать зеркально.\r\n" +
                 "Сверяйте код на детали с 01-assembly.svg и 09-parts.csv. На раме маркировка на лицевой стенке, на полосах — на теле штапика.\r\n" +
                 "CUT — замкнутые контуры резки; BEND-NOT-CUT — линии гиба; MARK-NOT-CUT — надписи для маркировки.\r\n" +
-                "CAPTIONS-NOT-FOR-LASER — внешние подписи карты; в задание станку их не включать. Для резки по листам использовать nest/sheet-XX-cut.svg. 04/05 и parts-cut — альтернативные выдачи тех же деталей, не добавлять их повторно.\r\n" +
+                "CAPTIONS-NOT-FOR-LASER — внешние подписи карты; SHEET-NOT-CUT — границы и размеры листов. В задание станку их не включать. Для резки по листам использовать nest/sheet-XX-cut.svg. 04/05 и parts-cut — альтернативные выдачи тех же деталей, не добавлять их повторно.\r\n" +
                 "Раскладка учитывает формат, поле и междетальный зазор; одинаковые штапики размещаются встречно. Количество уникальных SVG умножать на количество в 09-parts.csv.\r\n" +
                 "Крепёжные отверстия периметра — в 15-wall-mounts.csv. Дюбели и дверная фурнитура в комплект не входят.\r\n");
             File.AppendAllText(Path.Combine(folder, "СБОРКА.txt"),

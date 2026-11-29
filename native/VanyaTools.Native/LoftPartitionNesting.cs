@@ -105,6 +105,7 @@ namespace VanyaTools.Native
     {
         public LoftFlatPart Part;
         public Matrix Transform;
+        internal object PairKey;
         public Rect Bounds { get { return Rect.Transform(Part.Bounds, Transform); } }
     }
     internal sealed class LoftNestSheet
@@ -131,8 +132,9 @@ namespace VanyaTools.Native
             if (o.NestSheetWidth < 100 || o.NestSheetHeight < 100 || o.NestGap < .5 || o.NestMargin < 0 ||
                 o.NestSheetWidth <= 2 * o.NestMargin || o.NestSheetHeight <= 2 * o.NestMargin)
                 throw new InvalidOperationException("Проверьте формат листа, зазор деталей и поле по краям.");
+            var partsToPack = selected.ToList();
             var result = new LoftNestLayout(); var nodes = new List<Node>();
-            foreach (var group in selected.GroupBy(p => p.MarkCode ?? p.Id))
+            foreach (var group in partsToPack.GroupBy(p => p.MarkCode ?? p.Id))
             {
                 var parts = group.ToList();
                 while (parts.Count > 0)
@@ -143,52 +145,139 @@ namespace VanyaTools.Native
                         var pair = Pair(p, parts[0], o);
                         if (pair != null) { nodes.Add(pair); parts.RemoveAt(0); result.PairedStrips += 2; continue; }
                     }
-                    var node = new Node { Width = p.Bounds.Width, Height = p.Bounds.Height };
-                    node.Parts.Add(new LoftNestPlacement { Part = p, Transform = new Matrix(1, 0, 0, 1, -p.Bounds.X, -p.Bounds.Y) }); nodes.Add(node);
+                    nodes.Add(Single(p));
                 }
             }
-            var orders = new IEnumerable<Node>[] {
-                nodes.OrderByDescending(n => Math.Max(n.Width, n.Height)).ThenByDescending(n => n.Width * n.Height),
-                nodes.OrderByDescending(n => n.Width * n.Height).ThenByDescending(n => Math.Max(n.Width, n.Height)),
-                nodes.OrderBy(n => n.Parts[0].Part.CellId == null ? 0 : 1).ThenByDescending(n => Math.Max(n.Width, n.Height)),
-                nodes.OrderByDescending(n => Math.Min(n.Width, n.Height)).ThenByDescending(n => Math.Max(n.Width, n.Height))
-            };
-            LoftNestLayout best = null; double bestArea = Double.MaxValue;
-            foreach (var order in orders) for (int heuristic = 0; heuristic < 3; heuristic++)
+            LoftNestLayout best = null; double bestLastArea = Double.MaxValue, bestArea = Double.MaxValue;
+            // A pair saves tooth space, but its bounding box may be too large for a
+            // useful offcut. Also try singles and pairs that can split to fill a hole.
+            for (int pairing = 0; pairing < 3; pairing++)
             {
-                var candidate = Pack(order, o, heuristic);
-                double area = candidate.Sheets.Sum(s => s.Placements.Max(p => p.Bounds.Right) * s.Placements.Max(p => p.Bounds.Bottom));
-                if (best == null || candidate.Sheets.Count < best.Sheets.Count || (candidate.Sheets.Count == best.Sheets.Count && area < bestArea))
-                { best = candidate; bestArea = area; }
+                var batch = pairing == 1 ? partsToPack.Select(Single).ToList() : nodes;
+                var orders = new IEnumerable<Node>[] {
+                    batch.OrderByDescending(n => Math.Max(n.Width, n.Height)).ThenByDescending(n => n.Width * n.Height),
+                    batch.OrderByDescending(n => n.Width * n.Height).ThenByDescending(n => Math.Max(n.Width, n.Height)),
+                    batch.OrderBy(n => n.Parts[0].Part.CellId == null ? 0 : 1).ThenByDescending(n => Math.Max(n.Width, n.Height)),
+                    batch.OrderByDescending(n => Math.Min(n.Width, n.Height)).ThenByDescending(n => Math.Max(n.Width, n.Height))
+                };
+                foreach (var order in orders) for (int heuristic = 0; heuristic < 3; heuristic++)
+                {
+                    var candidate = Pack(order, o, heuristic, pairing == 2);
+                    double area = candidate.Sheets.Sum(OccupiedArea), lastArea = candidate.Sheets.Count == 0 ? 0 : OccupiedArea(candidate.Sheets.Last());
+                    if (best == null || candidate.Sheets.Count < best.Sheets.Count || (candidate.Sheets.Count == best.Sheets.Count &&
+                        (lastArea < bestLastArea - .001 || (Math.Abs(lastArea - bestLastArea) < .001 && area < bestArea))))
+                    { best = candidate; bestLastArea = lastArea; bestArea = area; }
+                }
             }
             if (best == null) return result;
-            best.PairedStrips = result.PairedStrips; return best;
+            Backfill(best, o);
+            return best;
         }
-        private static LoftNestLayout Pack(IEnumerable<Node> nodes, LoftPartitionOptions o, int heuristic)
+        private static double OccupiedArea(LoftNestSheet sheet)
+        { return sheet.Placements.Max(p => p.Bounds.Right) * sheet.Placements.Max(p => p.Bounds.Bottom); }
+        private static Node Single(LoftFlatPart p)
+        {
+            var node = new Node { Width = p.Bounds.Width, Height = p.Bounds.Height };
+            node.Parts.Add(new LoftNestPlacement { Part = p, Transform = new Matrix(1, 0, 0, 1, -p.Bounds.X, -p.Bounds.Y) });
+            return node;
+        }
+        private static LoftNestLayout Pack(IEnumerable<Node> nodes, LoftPartitionOptions o, int heuristic, bool splitPairs)
         {
             var result = new LoftNestLayout();
-            foreach (var node in nodes)
+            var pending = new LinkedList<Node>(nodes);
+            while (pending.Count > 0)
             {
+                var node = pending.First.Value; pending.RemoveFirst();
                 LoftNestSheet chosen = null; Rect slot = Rect.Empty; bool rotated = false; double score = Double.MaxValue, longScore = Double.MaxValue;
-                foreach (var sheet in result.Sheets) Find(sheet, node, o.NestGap, heuristic, ref chosen, ref slot, ref rotated, ref score, ref longScore);
+                foreach (var sheet in result.Sheets)
+                {
+                    Find(sheet, node, o.NestGap, heuristic, ref chosen, ref slot, ref rotated, ref score, ref longScore);
+                    if (chosen != null) break; // Fill existing sheets before consuming another one.
+                }
+                if (chosen == null && splitPairs && node.Parts.Count > 1)
+                {
+                    foreach (var p in node.Parts.AsEnumerable().Reverse()) pending.AddFirst(Single(p.Part));
+                    continue;
+                }
                 if (chosen == null)
                 {
                     var sheet = new LoftNestSheet { Number = result.Sheets.Count + 1, Width = o.NestSheetWidth, Height = o.NestSheetHeight };
-                    sheet.Free.Add(new Rect(o.NestMargin, o.NestMargin, o.NestSheetWidth - 2 * o.NestMargin, o.NestSheetHeight - 2 * o.NestMargin));
+                    ResetFree(sheet, o);
                     Find(sheet, node, o.NestGap, heuristic, ref chosen, ref slot, ref rotated, ref score, ref longScore);
+                    if (chosen == null && node.Parts.Count > 1)
+                    {
+                        foreach (var p in node.Parts.AsEnumerable().Reverse()) pending.AddFirst(Single(p.Part));
+                        continue;
+                    }
                     if (chosen == null) throw new InvalidOperationException(node.Parts[0].Part.Id + ": деталь не помещается на лист " + o.NestSheetWidth + " × " + o.NestSheetHeight + ".");
                     result.Sheets.Add(sheet);
                 }
+                if (node.Parts.Count > 1) result.PairedStrips += node.Parts.Count;
                 var orientation = rotated ? new Matrix(0, 1, -1, 0, node.Height, 0) : Matrix.Identity;
                 orientation.Translate(slot.X, slot.Y);
                 foreach (var placement in node.Parts)
                 {
                     var matrix = placement.Transform; matrix.Append(orientation);
-                    chosen.Placements.Add(new LoftNestPlacement { Part = placement.Part, Transform = matrix });
+                    chosen.Placements.Add(new LoftNestPlacement { Part = placement.Part, Transform = matrix, PairKey = node.Parts.Count > 1 ? node : null });
                 }
                 Split(chosen, slot);
             }
             return result;
+        }
+        private static void ResetFree(LoftNestSheet sheet, LoftPartitionOptions o)
+        {
+            // The trailing gap is bookkeeping, not an extra margin at the sheet edge.
+            sheet.Free = new List<Rect> { new Rect(o.NestMargin, o.NestMargin,
+                sheet.Width - 2 * o.NestMargin + o.NestGap, sheet.Height - 2 * o.NestMargin + o.NestGap) };
+        }
+        private static void Backfill(LoftNestLayout layout, LoftPartitionOptions o)
+        {
+            // Break remaining strip pairs when one strip fits an earlier-sheet cavity.
+            // Inflate both ways by half the gap so every move keeps physical clearance.
+            bool moved;
+            do
+            {
+                foreach (var sheet in layout.Sheets)
+                {
+                    sheet.Free = new List<Rect> { new Rect(o.NestMargin - o.NestGap / 2, o.NestMargin - o.NestGap / 2,
+                        sheet.Width - 2 * o.NestMargin + o.NestGap, sheet.Height - 2 * o.NestMargin + o.NestGap) };
+                    foreach (var p in sheet.Placements)
+                    {
+                        var used = p.Bounds; used.Inflate(o.NestGap / 2, o.NestGap / 2);
+                        Split(sheet, used);
+                    }
+                }
+                moved = false;
+                for (int from = layout.Sheets.Count - 1; from > 0; from--)
+                {
+                    var source = layout.Sheets[from];
+                    foreach (var old in source.Placements.OrderByDescending(p => p.Bounds.Width * p.Bounds.Height).ToArray())
+                    {
+                        var node = Single(old.Part);
+                        LoftNestSheet chosen = null; Rect slot = Rect.Empty; bool rotated = false;
+                        double score = Double.MaxValue, longScore = Double.MaxValue;
+                        foreach (var target in layout.Sheets.Take(from))
+                        {
+                            // A half-gap inset keeps the whole part inside the free region.
+                            Find(target, node, o.NestGap, 0, ref chosen, ref slot, ref rotated, ref score, ref longScore);
+                            if (chosen != null) break;
+                        }
+                        if (chosen == null) continue;
+                        var matrix = node.Parts[0].Transform;
+                        var orientation = rotated ? new Matrix(0, 1, -1, 0, node.Height, 0) : Matrix.Identity;
+                        orientation.Translate(slot.X + o.NestGap / 2, slot.Y + o.NestGap / 2); matrix.Append(orientation);
+                        var placed = new LoftNestPlacement { Part = old.Part, Transform = matrix };
+                        if (placed.Bounds.Right > chosen.Width - o.NestMargin + .0001 || placed.Bounds.Bottom > chosen.Height - o.NestMargin + .0001) continue;
+                        chosen.Placements.Add(placed); source.Placements.Remove(old); moved = true;
+                        var used = placed.Bounds; used.Inflate(o.NestGap / 2, o.NestGap / 2); Split(chosen, used);
+                    }
+                }
+            }
+            while (moved);
+            layout.Sheets.RemoveAll(s => s.Placements.Count == 0);
+            for (int i = 0; i < layout.Sheets.Count; i++) layout.Sheets[i].Number = i + 1;
+            layout.PairedStrips = layout.Sheets.Sum(s => s.Placements.Where(p => p.PairKey != null)
+                .GroupBy(p => p.PairKey).Where(g => g.Count() == 2).Sum(g => g.Count()));
         }
         private static Node Pair(LoftFlatPart a, LoftFlatPart b, LoftPartitionOptions o)
         {
