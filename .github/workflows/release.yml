@@ -201,6 +201,15 @@ jobs:
         shell: pwsh
         run: .\package-native.ps1
 
+      - name: Check loft partition layout, fabrication and 3D
+        timeout-minutes: 15
+        shell: powershell
+        run: |
+          foreach ($script in @('Test-LoftPartition.ps1', 'Test-LoftPartitionFabrication.ps1', 'Test-LoftPartitionNest3D.ps1', 'Test-LoftPartition3DView.ps1', 'Test-LoftPartitionRendering.ps1')) {
+            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path 'scripts' $script)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
       - name: Check puffy sleeve patterns and laser jigs
         shell: powershell
         run: |
