@@ -70,11 +70,13 @@ namespace VanyaTools.Native
     {
         private readonly Border _sidebar, _previewHost;
         private readonly TextBlock _status;
+        private readonly LoftEditorKeyboard _keyboard;
         public LoftPartitionEditorWindow(LoftPartitionTab editor)
         {
             Title = "Лофт-перегородка · " + typeof(LoftPartitionEditorWindow).Assembly.GetName().Version.ToString(3);
             Width = 1400; Height = 900; MinWidth = 1000; MinHeight = 650;
             WindowState = WindowState.Maximized; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            _keyboard = new LoftEditorKeyboard(this);
             var root = new Grid { Margin = new Thickness(12) }; Content = root;
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360), MinWidth = 310, MaxWidth = 520 });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
