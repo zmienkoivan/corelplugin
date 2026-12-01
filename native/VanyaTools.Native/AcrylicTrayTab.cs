@@ -19,6 +19,7 @@ namespace VanyaTools.Native
         private readonly FrameworkElement _angleRow, _riseRow;
         private readonly CheckBox _decorative;
         private readonly CheckBox _wedges;
+        private readonly CheckBox _legTies;
         private readonly TextBox _wedgeEvery;
         private readonly TextBox _retainerTabWidth, _retainerWindowLength, _retainerClearance;
         private readonly FrameworkElement _wedgeRow;
@@ -86,6 +87,10 @@ namespace VanyaTools.Native
             _wedges = new CheckBox { Content = "Разборная сборка: шипы и грибочки", IsChecked = false,
                 FontSize = 11, Margin = new Thickness(0, 3, 0, 5) };
             panel.Children.Add(_wedges); _wedges.Checked += (_, __) => Changed(); _wedges.Unchecked += (_, __) => Changed();
+            _legTies = new CheckBox { Content = "Нижние стяжки между ножками", IsChecked = true,
+                FontSize = 11, Margin = new Thickness(0, 3, 0, 5) };
+            panel.Children.Add(_legTies); _legTies.Checked += (_, __) => Changed(); _legTies.Unchecked += (_, __) => Changed();
+            panel.Children.Add(Note("Стяжки проходят через новые пазы в боковинах. Плечики держат ширину, наружные грибочки не дают ножкам разойтись. Для них может увеличиться высота под дном; размеры ячеек сохраняются."));
             _wedgeEvery = Number(panel, "Фиксатор через N шипов", "3", out _wedgeRow);
             var retainerRows = new StackPanel(); panel.Children.Add(retainerRows); _retainerRows = retainerRows;
             _retainerTabWidth = Number(retainerRows, "Ширина ушка, мм", "20");
@@ -123,10 +128,10 @@ namespace VanyaTools.Native
                 AngleDegrees = plane ? Read(_angle, "Угол дна") : 0,
                 RowRise = plane ? 0 : Read(_rise, "Подъём ряда"), Thickness = Read(_thickness, "Толщина акрила"),
                 SlotClearance = Read(_clearance, "Зазор пазов"), DecorativeSides = _decorative.IsChecked == true,
-                UseWedges = _wedges.IsChecked == true,
-                RetainerTabWidth = _wedges.IsChecked == true ? Read(_retainerTabWidth, "Ширина ушка") : 20,
-                RetainerWindowLength = _wedges.IsChecked == true ? Read(_retainerWindowLength, "Длина окна") : 10,
-                RetainerThicknessClearance = _wedges.IsChecked == true ? Read(_retainerClearance, "Зазор окна по толщине") : 0.2,
+                UseWedges = _wedges.IsChecked == true, UseLegTies = _legTies.IsChecked == true,
+                RetainerTabWidth = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_retainerTabWidth, "Ширина ушка") : 20,
+                RetainerWindowLength = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_retainerWindowLength, "Длина окна") : 10,
+                RetainerThicknessClearance = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_retainerClearance, "Зазор окна по толщине") : 0.2,
                 WedgeEvery = _wedges.IsChecked == true ? Count(_wedgeEvery, "Шаг фиксаторов") : 3 };
         }
         private void Changed()
@@ -142,7 +147,7 @@ namespace VanyaTools.Native
             _angleRow.Visibility = _mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
             _riseRow.Visibility = _mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             _wedgeRow.Visibility = _wedges.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            _retainerRows.Visibility = _wedgeRow.Visibility;
+            _retainerRows.Visibility = _wedges.IsChecked == true || _legTies.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             bool parametersReady = false;
             try
             {
@@ -167,6 +172,8 @@ namespace VanyaTools.Native
                 if (sideKey != null) _summary.Text += "\nОкно для захвата в шляпке: " + F(sideKey.GripWidth) + " × " + F(sideKey.GripHeight) + " мм";
                 if (p.Wedges.Count > 0) _summary.Text += "\nУшко: выступ " + F(p.SideLugProjection) + " мм × ширина " + F(p.SideLugWidth) + " мм";
                 if (p.Wedges.Count > 0) _summary.Text += "\nОкно грибочка: " + F(p.Options.Thickness + p.Options.RetainerThicknessClearance) + " × " + F(p.Options.RetainerWindowLength) + " мм";
+                if (p.LegTies.Count > 0) _summary.Text += "\nНижние стяжки: " + p.LegTies.Count + " шт. · " + F(p.InnerWidth) + " мм между плечиками · ширина " + F(p.LegTies[0].Depth) + " мм";
+                if (p.LegSupportLift > 0.001) _summary.Text += "\nДля стяжек верх лотка поднят на " + F(p.LegSupportLift) + " мм";
                 Actions(true);
             }
             catch (Exception ex)
@@ -294,6 +301,8 @@ namespace VanyaTools.Native
                 foreach (var cross in p.Crosses)
                     dc.DrawRectangle(Brush("#20c878"), null, new Rect(cross.Y - t / 2,
                         -cross.Bottom - cross.Height, t, cross.Height));
+                foreach (var tie in p.LegTies)
+                    dc.DrawRectangle(Brush("#287fba"), null, new Rect(tie.Y - tie.Depth / 2, -tie.Top, tie.Depth, t));
                 dc.DrawLine(new Pen(Brushes.Gray, 0.4), new Point(p.Floors[0].StartY, 0), new Point(p.Floors[p.Floors.Count - 1].EndY, 0));
             }
             g.Freeze(); return new DrawingImage(g);
@@ -307,6 +316,8 @@ namespace VanyaTools.Native
                 dc.DrawRectangle(Brush("#b8ecee"), null, new Rect(-t, start, p.OverallWidth, p.Depth));
                 foreach (var f in p.Floors)
                     dc.DrawRectangle(Brush("#f0e6fa"), null, new Rect(0, f.StartY, p.InnerWidth, f.EndY - f.StartY));
+                foreach (var tie in p.LegTies)
+                    dc.DrawRectangle(Brush("#b9d8ed"), null, new Rect(0, tie.Y - tie.Depth / 2, p.InnerWidth, tie.Depth));
                 foreach (double x in p.Longitudinals)
                     dc.DrawRectangle(Brush("#8dcbd2"), null, new Rect(x - t / 2, start, t, p.Depth));
                 foreach (var cross in p.Crosses)

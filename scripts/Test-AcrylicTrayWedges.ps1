@@ -179,7 +179,7 @@ function Field([string]$name){$tabType.GetField($name,$flags).GetValue($tab)}
 function Refresh{$tabType.GetMethod('Update',$flags).Invoke($tab,@())|Out-Null}
 (Field '_wedges').IsChecked=$true;Refresh
 Check ((Field '_create').IsEnabled) 'Wedge UI mode failed'
-Check ((Field '_scene').Assembly.Parts.Count-eq 28) '3D preview omitted keys'
+Check ((Field '_scene').Assembly.Parts.Count-eq 34) '3D preview omitted keys or lower ties'
 $scene=Field '_scene';$scene.Height=420;$scene.Measure([Windows.Size]::new(720,420));$scene.Arrange([Windows.Rect]::new(0,0,720,420));$scene.View(2)
 function SavePng([string]$name){$bitmap=$scene.RenderPng(1000);$encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap));$stream=[IO.File]::Create((Join-Path $OutputDirectory $name));try{$encoder.Save($stream)}finally{$stream.Dispose()}}
 SavePng 'wedge-side.png';$scene.GetType().GetField('_pitch',$flags).SetValue($scene,-35.0);$scene.Fit();SavePng 'wedges-underneath.png'
@@ -196,6 +196,6 @@ $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Wi
 (Field '_wedgeEvery').Text='0';Refresh;Check (-not (Field '_create').IsEnabled) 'Invalid lock interval accepted'
 (Field '_retainerTabWidth').Text='14';(Field '_wedgeEvery').Text='3';Refresh
 Check (-not (Field '_create').IsEnabled) 'Window leaves insufficient material in the tab'
-(Field '_wedges').IsChecked=$false;Refresh;Check ((Field '_create').IsEnabled) 'Inactive lock interval blocks ordinary mode'
+(Field '_wedges').IsChecked=$false;(Field '_legTies').IsChecked=$false;Refresh;Check ((Field '_create').IsEnabled) 'Inactive lock interval blocks ordinary mode'
 (Field '_timer').Stop()
 Write-Output "Passed $checks wedge-fit checks. Prototype bundle: $folder"

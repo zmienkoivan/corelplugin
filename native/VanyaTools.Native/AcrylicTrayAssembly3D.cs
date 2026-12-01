@@ -67,6 +67,12 @@ namespace VanyaTools.Native
                     normal = n => new Vector3D(n.X, -n.Y * f.Cosine + n.Z * f.Sine,
                         -n.Y * f.Sine - n.Z * f.Cosine);
                 }
+                else if (part.Kind == "tie")
+                {
+                    var tie = pattern.LegTies.First(b => b.Id == part.Id);
+                    position = p => new Point3D(u0 + p.X, v0 - p.Y, tie.Top - p.Z - t / 2);
+                    normal = n => new Vector3D(n.X, -n.Y, -n.Z);
+                }
                 else throw new InvalidOperationException("Неизвестная деталь лотка: " + part.Id);
                 var faces = new MeshGeometry3D(); var edges = new MeshGeometry3D();
                 for (int i = 0; i < source.TriangleIndices.Count; i += 3)

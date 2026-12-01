@@ -54,7 +54,7 @@ namespace VanyaTools.Native
             }
             y += rowHeight + Gap;
             // The horizontal strips form one tight stack, followed by the floor.
-            foreach (var part in pattern.Parts.Where(p => p.Kind == "cross"))
+            foreach (var part in pattern.Parts.Where(p => p.Kind == "cross" || p.Kind == "tie"))
             {
                 var next = Orient(part, pattern.Parts.IndexOf(part) + 1, 0);
                 Place(next, Margin, y); result.Parts.Add(next); y += next.Bounds.Height + Gap;

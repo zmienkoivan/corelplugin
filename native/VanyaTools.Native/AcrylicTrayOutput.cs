@@ -93,11 +93,13 @@ namespace VanyaTools.Native
                 side.Add(new XElement(Svg + "rect", new XAttribute("x", N(cross.Y - t / 2)),
                     new XAttribute("y", N(-cross.Bottom - cross.Height)), new XAttribute("width", N(t)),
                     new XAttribute("height", N(cross.Height)), new XAttribute("fill", "#20c878")));
+            foreach (var tie in p.LegTies) Rect(side, tie.Y - tie.Depth / 2, -tie.Top, tie.Depth, t, "#287fba");
             Text(root, Margin, planY - 4, "План · размеры ячеек в горизонтальной проекции");
             var plan = new XElement(Svg + "g", new XAttribute("transform", "translate(" + N(Margin + t) + " " + N(planY - p.Floors[0].StartY) + ")"));
             root.Add(plan);
             foreach (var f in p.Floors)
                 Rect(plan, 0, f.StartY, p.InnerWidth, f.EndY - f.StartY, "#f0e6fa");
+            foreach (var tie in p.LegTies) Rect(plan, 0, tie.Y - tie.Depth / 2, p.InnerWidth, tie.Depth, "#b9d8ed");
             Rect(plan, -t, p.Floors[0].StartY, t, p.Depth, "#a7dfe4");
             Rect(plan, p.InnerWidth, p.Floors[0].StartY, t, p.Depth, "#a7dfe4");
             foreach (double v in p.Longitudinals)
@@ -125,11 +127,13 @@ namespace VanyaTools.Native
                 cellDimensions = "internal-horizontal-projection-mm", widthMm = p.OverallWidth,
                 depthMm = p.OverallDepth, heightMm = p.Height, crossFloorSlotMm = p.CrossSlotWidth,
                 cutLayout = new { gapMm = AcrylicTrayCutLayout.Gap, widthMm = layout.Width, heightMm = layout.Height },
-                fixing = p.Options.UseWedges ? "same-acrylic-mushroom-keys" : "glue",
-                sideLug = p.Options.UseWedges ? new { projectionMm = p.SideLugProjection, widthMm = p.SideLugWidth,
+                fixing = p.Options.UseWedges ? "same-acrylic-mushroom-keys" : p.Options.UseLegTies ? "glue-with-locked-leg-ties" : "glue",
+                sideLug = p.Wedges.Count > 0 ? new { projectionMm = p.SideLugProjection, widthMm = p.SideLugWidth,
                     radiusMm = p.SideLugRadius, materialWebMm = p.Options.Thickness,
                     windowThicknessMm = p.Options.Thickness + p.Options.RetainerThicknessClearance, windowLengthMm = p.Options.RetainerWindowLength } : null,
-                wedges = p.Wedges.Select(w => new { id = w.Id, parent = w.ParentId, floor = w.FloorIndex + 1, tab = w.TabIndex + 1, side = w.Side,
+                legTies = p.LegTies.Select(v => new { id = v.Id, yMm = v.Y, depthMm = v.Depth, topMm = v.Top, shoulderSpanMm = p.InnerWidth }).ToArray(),
+                legSupportLiftMm = p.LegSupportLift,
+                wedges = p.Wedges.Select(w => new { id = w.Id, parent = w.ParentId, floor = w.FloorIndex < 0 ? (int?)null : w.FloorIndex + 1, tab = w.TabIndex + 1, side = w.Side,
                     headWidthMm = w.HeadWidth, heightMm = w.Shape.Bounds.Width, thicknessMm = p.Options.Thickness,
                     headHeightMm = w.HeadLength, gripWindowWidthMm = w.GripWidth, gripWindowHeightMm = w.GripHeight,
                     tipWidthMm = w.TipWidth, neckWidthMm = w.NeckWidth }).ToArray(),
@@ -154,6 +158,12 @@ namespace VanyaTools.Native
             b.AppendLine("Боковины: " + (o.DecorativeSides ? "витринные, с плавными уступами и скруглениями" : "прямой профиль"));
             b.AppendLine("Габариты с боковинами: " + N(p.OverallWidth) + " × " + N(p.OverallDepth) + " × " + N(p.Height) + " мм.");
             b.AppendLine("Зазор пазов (полный): " + N(o.SlotClearance) + " мм; это не компенсация ширины лазерного реза.");
+            if (p.LegTies.Count > 0)
+            {
+                b.AppendLine("Нижние стяжки: " + p.LegTies.Count + " шт., расстояние между плечиками " + N(p.InnerWidth) + " мм; ширина полосы " + N(p.LegTies[0].Depth) + " мм. Для короткого лотка применяется одна широкая стяжка.");
+                b.AppendLine("В боковинах есть новые замкнутые пазы. Стяжки удерживают ножки снизу: плечики упираются во внутренние грани, наружные грибочки не дают боковинам разойтись. Боковины надо вырезать по этому комплекту.");
+                if (p.LegSupportLift > 0.001) b.AppendLine("Для свободного размещения стяжек и грибочков верх лотка поднят на " + N(p.LegSupportLift) + " мм. Размеры ячеек и положение ножек на столе сохранены.");
+            }
             if (o.UseWedges) b.AppendLine("Разборная сборка: " + p.Wedges.Count + " фиксаторов-грибочков из того же акрила. Шаг " + o.WedgeEvery + " шипа, первый и последний шипы фиксируются всегда.");
             if (o.UseWedges)
             {
@@ -169,7 +179,7 @@ namespace VanyaTools.Native
             b.AppendLine("Расчёт учитывает t/cos(угла) + t·tan(угла), толщину дна и смещение центра отверстия.");
             b.AppendLine();
             b.AppendLine("01-cut.svg: только замкнутые красные контуры резки, мм, 1:1. Зазор между деталями 3 мм.");
-            b.AppendLine("Сверху боковины и повёрнутые продольные перегородки уложены по контуру, ниже — поперечные полоски стопкой, затем дно.");
+            b.AppendLine("Сверху боковины и повёрнутые продольные перегородки уложены по контуру, ниже — поперечные полоски и нижние стяжки стопкой, затем грибочки и дно.");
             b.AppendLine("02-parts-map.svg: та же раскладка с номерами; подписи не резать.");
             b.AppendLine("03-assembly.svg: боковой разрез и план, не для резки.");
             b.AppendLine();
@@ -177,6 +187,7 @@ namespace VanyaTools.Native
             b.AppendLine("2. Совместите верхние пазы продольных перегородок с нижними пазами поперечных полосок.");
             b.AppendLine("3. Вставьте нижние шипы всех внутренних полосок в ответные отверстия дна. Наклонное дно одно, перегородки вертикальны.");
             b.AppendLine("4. Добавьте боковины: в них входят боковые шипы дна и торцевые шипы поперечных полосок. Нижняя грань боковин стоит на столе.");
+            if (p.LegTies.Count > 0) b.AppendLine("При установке боковин заведите также ушки нижних стяжек в нижние пазы. Сведите боковины до плечиков стяжек и вставьте грибочки снаружи сверху вниз. Их шляпки параллельны боковинам. Стяжки соединяются без клея.");
             if (o.UseWedges)
             {
                 b.AppendLine("5. В окошки нижних шипов вставьте цельные грибочки ножкой вперёд вдоль дна. Их широкая плоскость параллельна дну; толщина грибочка удерживает дно на шипе. Короткая ножка слегка расширяется к шляпке. Сам грибочек удерживается посадкой в окошке.");
@@ -185,6 +196,9 @@ namespace VanyaTools.Native
                 foreach (var wedge in p.Wedges) b.AppendLine("Грибочек " + wedge.Number + " → " + wedge.ParentId + ", шип " + (wedge.TabIndex + 1) + (wedge.Side ? " (боковой)" : " (под дном)"));
             }
             else b.AppendLine("5. Проверьте геометрию без клея, затем зафиксируйте клеем для выбранного акрила. При наклоне прямые поперечные шипы немного выступают снизу.");
+            if (p.LegTies.Count > 0)
+                foreach (var key in p.Wedges.Where(w => w.ParentId.StartsWith("leg-tie-", StringComparison.Ordinal)))
+                    b.AppendLine("Грибочек " + key.Number + " → нижняя стяжка " + (key.TabIndex + 1) + " (снаружи боковины)");
             b.AppendLine();
             for (int i = 0; i < p.Parts.Count; i++)
                 b.AppendLine((i + 1) + ". " + p.Parts[i].Name + ": " + N(p.Parts[i].Width) + " × " + N(p.Parts[i].Height) + " мм");

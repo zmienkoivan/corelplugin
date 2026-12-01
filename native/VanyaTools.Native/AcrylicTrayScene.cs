@@ -48,16 +48,20 @@ namespace VanyaTools.Native
             var edges = Material(Color.FromArgb(205, 76, 139, 151), false);
             var keyFaces = Material(Color.FromArgb(230, 229, 176, 77), true);
             var keyEdges = Material(Color.FromRgb(153, 105, 35), false);
+            var tieFaces = Material(Color.FromArgb(150, 88, 161, 206), true);
+            var tieEdges = Material(Color.FromRgb(39, 101, 145), false);
             // Draw opaque cut edges first; sort translucent sheets back to front
             // in Camera() after rotations, avoiding a fixed transparency order.
             foreach (var part in Assembly.Parts)
             {
-                var material = part.Id.StartsWith("wedge-", StringComparison.Ordinal) ? keyEdges : edges;
+                var material = part.Id.StartsWith("wedge-", StringComparison.Ordinal) ? keyEdges :
+                    part.Id.StartsWith("leg-tie-", StringComparison.Ordinal) ? tieEdges : edges;
                 _models.Children.Add(new GeometryModel3D(part.Edges, material) { BackMaterial = material });
             }
             foreach (var part in Assembly.Parts)
             {
-                var material = part.Id.StartsWith("wedge-", StringComparison.Ordinal) ? keyFaces : faces;
+                var material = part.Id.StartsWith("wedge-", StringComparison.Ordinal) ? keyFaces :
+                    part.Id.StartsWith("leg-tie-", StringComparison.Ordinal) ? tieFaces : faces;
                 _faces.Add(new GeometryModel3D(part.Faces, material) { BackMaterial = material });
             }
             AddSamples(pattern); _models.Children.Add(_samples); ShowSamples = _showSamples;

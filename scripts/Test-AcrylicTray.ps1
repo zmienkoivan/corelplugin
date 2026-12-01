@@ -162,7 +162,8 @@ Check ((Field '_create').IsEnabled) 'New tab starts invalid'
 Check ((Field '_create').IsEnabled) 'Decimal comma rejected'
 (Field '_columns').Text = '2.5'; RefreshTab
 Check (-not (Field '_create').IsEnabled) 'Fractional cell count accepted'
-Check ($null -eq (Field '_side').Source) 'Invalid input leaves stale preview'
+Check ($null -ne (Field '_side').Source) 'Invalid input erased the last valid diagram'
+Check ((Field '_previewMessage').Visibility -eq [Windows.Visibility]::Visible) 'Invalid input has no visible explanation'
 (Field '_columns').Text = '4'; (Field '_mode').SelectedIndex = 1; (Field '_angle').Text = 'bad'; RefreshTab
 Check ((Field '_create').IsEnabled) 'Inactive angle field blocks stepped tray'
 Check ((Field '_angleRow').Visibility -eq 'Collapsed') 'Angle field not hidden for steps'

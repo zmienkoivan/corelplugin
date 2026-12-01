@@ -37,9 +37,9 @@ namespace VanyaTools.Native
         }
         private void ConfigureWedges(double angle)
         {
-            if (!Options.UseWedges) return;
+            if (!Options.UseWedges && !Options.UseLegTies) return;
             var o = Options; double t = o.Thickness, gap = o.RetainerThicknessClearance;
-            if (o.WedgeEvery < 1 || o.WedgeEvery > 20) throw new InvalidOperationException("Шаг фиксаторов: от 1 до 20 шипов.");
+            if (o.UseWedges && (o.WedgeEvery < 1 || o.WedgeEvery > 20)) throw new InvalidOperationException("Шаг фиксаторов: от 1 до 20 шипов.");
             Range(gap, 0, 0.5, "Зазор окна грибочка по толщине");
             Range(o.RetainerWindowLength, t + 0.2, 100, "Длина окна грибочка");
             Range(o.RetainerTabWidth, o.RetainerWindowLength + 2 * t, 150, "Ширина ушка");
@@ -50,8 +50,11 @@ namespace VanyaTools.Native
             // A closed grip window leaves one sheet-thickness of material on
             // every side. Reserve room between the crossing mushroom heads.
             double headSpacing = _capWidth + 2 * _capLength + 0.8 * t + gap;
-            Range(o.CellWidth, Math.Max(Math.Max(6 * t + 2, o.RetainerTabWidth + 2 * t + o.SlotClearance), headSpacing), 300, "Ширина ячейки для фиксаторов");
-            Range(o.CellDepth, Math.Max(6 * t + 2, o.RetainerTabWidth), 300, "Глубина ячейки для фиксаторов");
+            if (o.UseWedges)
+            {
+                Range(o.CellWidth, Math.Max(Math.Max(6 * t + 2, o.RetainerTabWidth + 2 * t + o.SlotClearance), headSpacing), 300, "Ширина ячейки для фиксаторов");
+                Range(o.CellDepth, Math.Max(6 * t + 2, o.RetainerTabWidth), 300, "Глубина ячейки для фиксаторов");
+            }
             // Keep the requested window envelope exact (3.2 x 10 for 3 mm).
             // The corner radius fits entirely in the sheet-thickness clearance,
             // so a broad flat stem can pass without oversizing the opening.
@@ -63,7 +66,7 @@ namespace VanyaTools.Native
             _lockingTabNormal = _windowMiddle + (t + gap) / 2 + t;
             // Preserve the existing supporting cheek profile and floor height.
             _keyClearanceNormal = Math.Max(_lockingTabNormal, 3.5 * t + o.SlotClearance);
-            _longTabWidth = _crossTabWidth = o.RetainerTabWidth;
+            if (o.UseWedges) _longTabWidth = _crossTabWidth = o.RetainerTabWidth;
             SideLugWidth = o.RetainerTabWidth;
             SideLugLength = 3 * t + gap;
             SideLugRadius = Math.Min(t / 2, SideLugWidth / 4);
@@ -85,7 +88,7 @@ namespace VanyaTools.Native
         }
         public Geometry SideLugCutout()
         {
-            if (!Options.UseWedges) throw new InvalidOperationException("Включите фиксаторы-грибочки.");
+            if (!Options.UseWedges && !Options.UseLegTies) throw new InvalidOperationException("Включите фиксаторы-грибочки или нижние стяжки.");
             var hole = SideEyelet(0, 1).Clone();
             hole.Transform = new TranslateTransform(-InnerWidth, 0);
             return Difference(LugProfile(SideLugLength, SideLugWidth), hole);
@@ -221,7 +224,7 @@ namespace VanyaTools.Native
         }
         private void IncludeWedgeBounds()
         {
-            if (!Options.UseWedges) return;
+            if (Wedges.Count == 0) return;
             OverallWidth = InnerWidth + 2 * SideLugLength;
             double minY = Floors[0].StartY, maxY = Floors.Last().EndY + Options.Thickness * Floors.Last().Sine;
             foreach (var key in Wedges) foreach (var point in key.Outline) foreach (double w in new[] { -Options.Thickness / 2, Options.Thickness / 2 })

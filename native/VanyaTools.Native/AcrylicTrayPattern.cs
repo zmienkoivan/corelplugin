@@ -24,6 +24,7 @@ namespace VanyaTools.Native
         public double Thickness { get; set; } = 3;
         public bool DecorativeSides { get; set; } = true;
         public bool UseWedges { get; set; }
+        public bool UseLegTies { get; set; }
         public int WedgeEvery { get; set; } = 3;
         public double RetainerTabWidth { get; set; } = 20;
         public double RetainerWindowLength { get; set; } = 10;
@@ -149,7 +150,9 @@ namespace VanyaTools.Native
             if (Math.Max(p.Depth, p.OverallWidth) > 3000 || p.Height > 3000)
                 throw new InvalidOperationException("Габарит детали превышает 3000 мм. Уменьшите размер или число ячеек.");
             p.CreateParts();
+            if (o.UseLegTies) p.AddLegTies();
             p.IncludeWedgeBounds();
+            if (p.Height > 3000) throw new InvalidOperationException("Высота лотка со стяжками превышает 3000 мм.");
             return p;
         }
 

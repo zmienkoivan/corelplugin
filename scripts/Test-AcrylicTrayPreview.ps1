@@ -67,6 +67,7 @@ $last=$scene.Assembly;(Field '_angle').Text='';Pump;Rejected $last
 $last=$scene.Assembly;(Field '_rows').Text='0';Pump;Rejected $last
 (Field '_rows').Text='3';Pump;Valid
 (Field '_wedges').IsChecked=$false;Pump;Valid
+(Field '_legTies').IsChecked=$false;Pump;Valid
 (Field '_retainerTabWidth').Text='invalid';Pump;Valid
 (Field '_timer').Stop();SetField '_largeScene' $null;SetField '_largeMessage' $null
 Write-Output "Passed $checks tray preview continuity checks. Artifacts: $OutputDirectory"

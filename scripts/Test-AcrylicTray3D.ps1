@@ -99,7 +99,7 @@ $original=$scene.Assembly
 (Field '_width').Text='55'; (Field '_depth').Text='28'; (Field '_angle').Text='45'
 Pump
 Check (-not [Object]::ReferenceEquals($original,$scene.Assembly)) 'Live input did not replace the 3D model'
-Near $scene.Assembly.Bounds.SizeX (4*55+5*3)
+Near $scene.Assembly.Bounds.SizeX (4*55+3*3+2*(3*3+.2))
 Near $scene.Assembly.Bounds.SizeY (3*28+4*3+12+3*[Math]::Sin([Math]::PI/4))
 SaveView 'tray-3d-45deg-wide.png'
 Check ((Get-FileHash -LiteralPath (Join-Path $OutputDirectory 'tray-3d-20deg.png')).Hash -ne
