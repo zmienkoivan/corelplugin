@@ -10,5 +10,6 @@
     <Compile Include="../../native/VanyaTools.Native/UvCutContourOrder.cs" Link="UvCutContourOrder.cs" />
     <Compile Include="../../native/VanyaTools.Native/PrintSpotPlateOrder.cs" Link="PrintSpotPlateOrder.cs" />
     <Compile Include="../../native/VanyaTools.Native/PrintRasterResolution.cs" Link="PrintRasterResolution.cs" />
+    <Compile Include="../../native/VanyaTools.Native/PrintPowerClipOutlines.cs" Link="PrintPowerClipOutlines.cs" />
   </ItemGroup>
 </Project>

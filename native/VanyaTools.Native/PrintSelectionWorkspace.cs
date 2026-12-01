@@ -27,7 +27,7 @@ namespace VanyaTools.Native
         { _source = source; _sourcePage = page; _selection = selection; }
 
         internal static PrintSelectionWorkspace Create(object application, object source, object page, object selection,
-            double safetyMarginMm = 0, bool sortCutContours = false)
+            double safetyMarginMm = 0, bool sortCutContours = false, bool preparePowerClipOutlines = false)
         {
             var phase = Stopwatch.StartNew();
             Log.Info("Print selection preparation started.");
@@ -97,6 +97,7 @@ namespace VanyaTools.Native
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
+                if (preparePowerClipOutlines) PrintPowerClipOutlines.Prepare(application, (object)targetPage);
                 if (sortCutContours) workspace.SortedCutContours = UvCutContourOrder.Sort(application, (object)targetPage);
                 return workspace;
             }

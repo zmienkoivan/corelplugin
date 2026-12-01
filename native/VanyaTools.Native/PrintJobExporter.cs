@@ -20,7 +20,7 @@ namespace VanyaTools.Native
             using (var activity = WorkTimeRuntime.BeginOperation(null, "Отправка в очередь " +
                 (button == 0 ? "SUB" : button == 1 ? "DTF красная" : button == 2 ? "DTF синяя" : button == 3 ? "UV зелёная" : "UV жёлтая")))
             {
-                string process = button >= 3 ? "UV" : "DTF";
+                string process = button == 0 ? "SUB" : button >= 3 ? "UV" : "DTF";
 
                 string job = Guid.NewGuid().ToString("N");
                 string workspace = Path.Combine(Path.GetTempPath(), "Vanya-print-icc-" + job);
