@@ -81,7 +81,9 @@ namespace VanyaTools.Native
             var output = new RenderTargetBitmap(targetWidth, targetHeight, Dpi, Dpi, PixelFormats.Pbgra32);
             output.Render(visual);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(output));
-            using (var stream = File.Create(outputPath)) encoder.Save(stream);
+            string temporary = outputPath + ".tmp";
+            using (var stream = File.Create(temporary)) encoder.Save(stream);
+            if (File.Exists(outputPath)) File.Replace(temporary, outputPath, null); else File.Move(temporary, outputPath);
         }
     }
 }

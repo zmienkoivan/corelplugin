@@ -201,6 +201,12 @@ jobs:
         shell: pwsh
         run: .\package-native.ps1
 
+      - name: Check pattern templates and seam matching offline
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File scripts/Test-SublimationTemplates.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check loft partition layout, fabrication and 3D
         timeout-minutes: 20
         shell: powershell

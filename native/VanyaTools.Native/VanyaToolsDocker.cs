@@ -213,8 +213,9 @@ namespace VanyaTools.Native
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = stickerTools }));
             tabs.Items.Add(ThumbnailTabs.Create("Развёртка формы", ThumbnailTabs.Shirt,
                 Color.FromRgb(74, 114, 174),
-                new TabControl{Items={new TabItem{Header="Форма · по шагам",Content=new SportsKitTab(SublimationInsertion.Capture,()=>aiTools.GetToken(),OpenAiImageSettings.Token,SetStatus)},
-                    new TabItem{Header="Отдельная деталь",Content=new SublimationTab(SublimationInsertion.Import, (message, isError) => SetStatus(message, isError),SublimationInsertion.Capture, () => aiTools.GetToken())}}}));
+                new TabControl{SelectedIndex=2,Items={new TabItem{Header="Форма · по шагам",Content=new SportsKitTab(SublimationInsertion.Capture,()=>aiTools.GetToken(),OpenAiImageSettings.Token,SetStatus)},
+                    new TabItem{Header="Отдельная деталь",Content=new SublimationTab(SublimationInsertion.Import, (message, isError) => SetStatus(message, isError),SublimationInsertion.Capture, () => aiTools.GetToken())},
+                    new TabItem{Header="Комплект по лекалам",Content=new SublimationKitTab(SublimationInsertion.Import,SetStatus,SublimationInsertion.Capture,()=>aiTools.GetToken())}}}));
             tabs.Items.Add(ThumbnailTabs.Create("Раскладка спортформы", ThumbnailTabs.SportLayout,
                 Color.FromRgb(54, 126, 132),
                 new SportLayoutTab((message, isError) => SetStatus(message, isError))));
