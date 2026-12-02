@@ -1,0 +1,59 @@
+{
+  "schema": "apparel-master-design/v1",
+  "name": "Топографический фон · синий и зелёный",
+  "centre_u": 0.75,
+  "centre_v": 0.87,
+  "horizontal_radius": 0.3,
+  "vertical_radius": 0.73,
+  "wave_amplitude": 0.045,
+  "body_curl": 0.45,
+  "hem_depth": 0.8,
+  "contour_min": -1.32,
+  "contour_max": 0.94,
+  "contour_step": 0.115,
+  "line_width_mm": 0.95,
+  "accent_width_mm": 1.15,
+  "camera_ring_mm": 4.0,
+  "normal_band_mm": 14.0,
+  "transition_band_mm": 20.0,
+  "background_bands": 160,
+  "palette": [
+    [
+      -1.6,
+      "#003488"
+    ],
+    [
+      -0.9,
+      "#0052a7"
+    ],
+    [
+      -0.3,
+      "#008fca"
+    ],
+    [
+      0.28,
+      "#00b3d6"
+    ],
+    [
+      0.52,
+      "#43c965"
+    ],
+    [
+      1.05,
+      "#77d836"
+    ]
+  ],
+  "line_colors": [
+    "#b0faff",
+    "#eaffff",
+    "#dcf900",
+    "#63e8f4",
+    "#e8ffff",
+    "#7ceef5"
+  ],
+  "trim_color": "#e8f500",
+  "cuff_band_mm": 20.0,
+  "overlays": [],
+  "shoulder_peak_separation": 0.2,
+  "green_lobe_strength": 0.12
+}

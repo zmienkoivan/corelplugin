@@ -112,8 +112,47 @@ function Resolve-InstallPath {
     } while ($true)
 }
 
+function Copy-AddonPackageDirectory {
+    param([string]$SourceDirectory, [string]$TargetDirectory)
+    if (-not (Test-Path -LiteralPath $SourceDirectory -PathType Container)) {
+        throw "Папка модуля не найдена: $SourceDirectory"
+    }
+    New-Item -ItemType Directory -Path $TargetDirectory -Force | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $SourceDirectory -Force) {
+        $destination = Join-Path $TargetDirectory $item.Name
+        if ($item.PSIsContainer) {
+            Copy-AddonPackageDirectory -SourceDirectory $item.FullName -TargetDirectory $destination
+        } else {
+            Copy-Item -LiteralPath $item.FullName -Destination $destination -Force
+        }
+    }
+}
+
+function Test-VectorToolProcessPath {
+    param([string]$ExecutablePath, [string]$InstallDirectory)
+    if ([string]::IsNullOrWhiteSpace($ExecutablePath) -or -not [IO.Path]::IsPathRooted($ExecutablePath)) { return $false }
+    try {
+        $executable = [IO.Path]::GetFullPath($ExecutablePath)
+        $runtime = [IO.Path]::GetFullPath((Join-Path $InstallDirectory 'VectorApparelTool\runtime')).TrimEnd('\')
+        $directory = [IO.Path]::GetDirectoryName($executable).TrimEnd('\')
+        $name = [IO.Path]::GetFileName($executable)
+        return $directory.Equals($runtime,[StringComparison]::OrdinalIgnoreCase) -and ($name -ieq 'python.exe' -or $name -ieq 'pythonw.exe')
+    } catch { return $false }
+}
+
+function Assert-VectorToolClosed {
+    param([string]$InstallDirectory)
+    foreach ($process in @(Get-Process -Name 'python','pythonw' -ErrorAction SilentlyContinue)) {
+        $executable = $null
+        try { $executable = [string]$process.Path } catch { continue }
+        if (Test-VectorToolProcessPath -ExecutablePath $executable -InstallDirectory $InstallDirectory) {
+            throw 'Векторный инструмент этой установки ещё работает. Дождитесь завершения построения, закройте окно «Векторный принт» и повторите установку.'
+        }
+    }
+}
+
 $addonSource = Join-Path $PSScriptRoot "VanyaToolsNative"
-$requiredFiles = @("VanyaTools.Native.dll", "VanyaTools.CutPalette.xml", "VanyaTools.PrintPalette.xml", "config.xml", "AppUI.xslt", "UserUI.xslt", "Coreldrw.addon", "FilmPdf")
+$requiredFiles = @("VanyaTools.Native.dll", "VanyaTools.CutPalette.xml", "VanyaTools.PrintPalette.xml", "config.xml", "AppUI.xslt", "UserUI.xslt", "Coreldrw.addon", "FilmPdf", "VectorApparelTool")
 if (-not (Test-Path -LiteralPath $addonSource -PathType Container)) {
     Write-Host "Ошибка: рядом с установщиком не найдена папка VanyaToolsNative." -ForegroundColor Red
     exit 1
@@ -128,6 +167,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $addonSource 'FilmPdf\VanyaTools.Fil
     Write-Host "Ошибка: пакет неполный, отсутствует модуль PDF фотовывода." -ForegroundColor Red
     exit 1
 }
+foreach ($component in @('runtime\pythonw.exe','runtime\python.exe','runtime\python312.dll','runtime\python312.zip','app\apparel_vector\launcher.py','app\master-design.json')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $addonSource ('VectorApparelTool\'+$component)) -PathType Leaf)) {
+        Write-Host "Ошибка: пакет неполный, отсутствует векторный модуль $component." -ForegroundColor Red
+        exit 1
+    }
+}
 
 try {
     Write-Host ""
@@ -135,6 +180,7 @@ try {
     $CorelAddonsPath = Resolve-InstallPath $CorelAddonsPath
     $CorelAddonsPath = [IO.Path]::GetFullPath($CorelAddonsPath)
     $installPath = Join-Path $CorelAddonsPath "VanyaToolsNative"
+    Assert-VectorToolClosed -InstallDirectory $installPath
     Write-InstallLog "Resolved Corel add-ons path: $CorelAddonsPath"
     try {
         # Install the update helper in the signed-in user profile before a UAC relaunch.
@@ -233,14 +279,13 @@ exit 1
     if (-not (Test-Path -LiteralPath $installPath)) {
         New-Item -ItemType Directory -Path $installPath -Force | Out-Null
     }
+    # Check again after any UAC relaunch, immediately before copying add-on files.
+    Assert-VectorToolClosed -InstallDirectory $installPath
     foreach ($file in $requiredFiles) {
         $sourceItem = Join-Path $addonSource $file
         if (Test-Path -LiteralPath $sourceItem -PathType Container) {
             $targetDirectory = Join-Path $installPath $file
-            New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
-            Get-ChildItem -LiteralPath $sourceItem -File | ForEach-Object {
-                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $targetDirectory $_.Name) -Force
-            }
+            Copy-AddonPackageDirectory -SourceDirectory $sourceItem -TargetDirectory $targetDirectory
         } else {
             Copy-Item -LiteralPath $sourceItem -Destination (Join-Path $installPath $file) -Force
         }

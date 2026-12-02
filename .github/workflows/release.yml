@@ -197,9 +197,29 @@ jobs:
           $env:VANYA_DIAGNOSTIC_WORKER = Join-Path $PWD 'native/VanyaTools.Updater/bin/x64/Release/net48/VanyaTools.Updater.exe'
           node --test preview-site/server/diagnostics.test.mjs preview-site/server/diagnostics-worker.test.mjs
 
+      - name: Prepare pinned portable Python for vector apparel tool
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+
+      - name: Check vector apparel launch and recursive installer copy offline
+        shell: pwsh
+        run: |
+          dotnet run --project tests/VanyaTools.VectorApparelChecks/VanyaTools.VectorApparelChecks.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Test-VectorApparelInstaller.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build installer package
         shell: pwsh
         run: .\package-native.ps1
+
+      - name: Check portable vector apparel pipeline without GUI
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Test-VectorApparel.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check pattern templates and seam matching offline
         shell: pwsh

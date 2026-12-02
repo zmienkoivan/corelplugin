@@ -1,12 +1,41 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [string]$VectorRuntimeSource,
+    [string]$VectorDesignSource,
+    [switch]$SkipVectorToolBuild
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $PSCommandPath) "..")).Path
+$vectorArguments = @{}
+if ($VectorRuntimeSource) { $vectorArguments.RuntimeSource = $VectorRuntimeSource }
+if ($VectorDesignSource) { $vectorArguments.DesignSource = $VectorDesignSource }
+if ($SkipVectorToolBuild) {
+    # Explicit local reuse keeps a running headless verification on this frozen
+    # tool intact. CI/default builds still always reconstruct the whole tool.
+    $vectorTool = Join-Path $repoRoot 'addon\VanyaToolsNative\VectorApparelTool'
+    $manifestPath = Join-Path $vectorTool 'tool-manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'Build the portable vector tool before requesting reuse.' }
+    $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+    foreach ($module in $manifest.moduleWhitelist) {
+        if ([IO.Path]::GetFileName($module) -ne $module) { throw 'Invalid production module identity in tool manifest.' }
+        $source = Join-Path $repoRoot ('scripts\apparel_vector\'+$module)
+        $target = Join-Path $vectorTool ('app\apparel_vector\'+$module)
+        if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) { throw "Prepared vector module differs from frozen source: $module" }
+    }
+    foreach ($helper in $manifest.dsnHelperWhitelist) {
+        if ([IO.Path]::GetFileName($helper) -ne $helper) { throw 'Invalid DSN helper identity in tool manifest.' }
+        if ((Get-FileHash -LiteralPath (Join-Path $repoRoot ('scripts\'+$helper))).Hash -ne (Get-FileHash -LiteralPath (Join-Path $vectorTool ('app\'+$helper))).Hash) { throw "Prepared DSN helper differs from frozen source: $helper" }
+    }
+    $designSource = if ($VectorDesignSource) { $VectorDesignSource } else { Join-Path $repoRoot 'scripts\apparel_vector\master-design.json' }
+    if ((Get-FileHash -LiteralPath $designSource).Hash -ne (Get-FileHash -LiteralPath (Join-Path $vectorTool 'app\master-design.json')).Hash) { throw 'Prepared vector design differs from the selected generic preset.' }
+} else {
+    & (Join-Path $repoRoot "scripts\Build-VectorApparelTool.ps1") @vectorArguments
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 & (Join-Path $repoRoot "build-native.ps1") -Configuration $Configuration -SkipSign
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
@@ -80,6 +109,8 @@ Vanya Tools — аддон для CorelDRAW
    Окно > Окна настройки (Dockers) > Vanya Tools Native.
    Кнопки обрезки и рамки можно показать или скрыть во вкладке «Настройки».
    Кнопка V остаётся для открытия докера.
+   Векторный фон по DSN: Развёртка формы > Векторный принт.
+   Python и зависимости находятся в VectorApparelTool; сохраняйте эту папку целиком.
    Если кнопки на панели Corel отсутствуют: откройте докер через меню Окно,
    затем Настройки > Обновление и интерфейс > Восстановить кнопки на панели Corel.
 
@@ -91,6 +122,8 @@ zmienkoivan/corelplugin и переустанавливает аддон. Git н
 
 Не запускайте CorelDRAW во время установки. Для обновления установите пакет
 поверх предыдущей версии тем же способом.
+Перед обновлением завершите построения и закройте также отдельное окно
+«Векторный принт». Затем начинайте установку.
 '@ | Set-Content -LiteralPath $readmePath -Encoding UTF8
 
 if (Test-Path -LiteralPath $zipPath) {

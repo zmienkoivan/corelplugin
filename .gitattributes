@@ -1,0 +1,4 @@
+# Keep the frozen portable application's bytes identical in local and CI ZIPs.
+scripts/apparel_vector/*.py text eol=lf
+scripts/*.py text eol=lf
+scripts/apparel_vector/master-design.json text eol=crlf

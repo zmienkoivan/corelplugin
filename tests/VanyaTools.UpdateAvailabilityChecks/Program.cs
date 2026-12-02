@@ -34,6 +34,7 @@ internal static class Program
         Check(UpdateAvailabilityProbe.Normalize(new Version(1, 1, 95)) == new Version(1, 1, 95, 0), "Three and four version parts compare equally");
         Check(UpdateAvailabilityProbe.Normalize(new Version(1, 1)) == new Version(1, 1, 0, 0), "Absent version parts normalize to zero");
         Check(UpdateAvailabilityProbe.ReleaseVersion(Release()) == new Version(1, 1, 96, 0), "Latest stable asset yields version");
+        Check(UpdateAvailabilityProbe.ReleaseVersion(Release(size: "200000000")) == new Version(1, 1, 96, 0), "Portable-runtime package metadata is accepted without downloading the large asset");
         Check(UpdateAvailabilityProbe.ReleaseVersion(Release("V1.2.3.4")) == new Version(1, 2, 3, 4), "Revision and uppercase prefix retained");
         Check(UpdateAvailabilityProbe.ReleaseVersion(Release("v1.2.0")) == new Version(1, 2, 0, 0), "Minor release normalizes without losing zero patch");
         var nextSeries = new UpdateAvailabilityProbe(() => Task.FromResult(Release("v1.2.0")));

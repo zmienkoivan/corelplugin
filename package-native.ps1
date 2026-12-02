@@ -1,7 +1,10 @@
 param(
-    [string]$Configuration = "Release"
+    [string]$Configuration = "Release",
+    [string]$VectorRuntimeSource,
+    [string]$VectorDesignSource,
+    [switch]$SkipVectorToolBuild
 )
 
 $script = Join-Path $PSScriptRoot "scripts\Package-Native.ps1"
-& $script -Configuration $Configuration
+& $script @PSBoundParameters
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
