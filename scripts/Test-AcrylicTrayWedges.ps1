@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayWedgeChecks'))
+param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayWedgeChecks'),[double]$TenonExtension=0)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xml.Linq
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -15,7 +15,7 @@ $flags=[Reflection.BindingFlags]'Instance,Public,NonPublic'
 $checks=0
 function Check($value,[string]$message){if(-not $value){throw $message};$script:checks++}
 function Near([double]$a,[double]$b,[double]$tolerance=0.002){Check ([Math]::Abs($a-$b)-le $tolerance) "Expected $b, got $a"}
-function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.UseWedges=$true;$o}
+function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.UseWedges=$true;$o.ExtraTenonLength=$TenonExtension;$o}
 function Build($o){$patternType.GetMethod('Build').Invoke($null,@($o))}
 function Vertices($key,[double]$thickness,[Windows.Point[]]$outline){
     $vertices=[Collections.Generic.List[Windows.Media.Media3D.Point3D]]::new()

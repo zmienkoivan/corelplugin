@@ -68,7 +68,7 @@ namespace VanyaTools.Native
             _keyClearanceNormal = Math.Max(_lockingTabNormal, 3.5 * t + o.SlotClearance);
             if (o.UseWedges) _longTabWidth = _crossTabWidth = o.RetainerTabWidth;
             SideLugWidth = o.RetainerTabWidth;
-            SideLugLength = 3 * t + gap;
+            SideLugLength = 3 * t + gap + o.ExtraTenonLength;
             SideLugRadius = Math.Min(t / 2, SideLugWidth / 4);
         }
         private Geometry LugProfile(double length, double width)
@@ -220,6 +220,9 @@ namespace VanyaTools.Native
             // axis: its broad head now lies PARALLEL to the supporting cheek.
             // The sheet thickness bears against that cheek's outside face.
             key.U = down; key.V = new Vector3D(0, f.Cosine, f.Sine); key.Side = true;
+            // Extended cross-strip ends occupy the space above the floor ear.
+            // Insert this key from below so its head clears those longer tabs.
+            if (Options.ExtraTenonLength > 0) key.U = -down;
             key.Opening = hole; key.Opening.Freeze();
         }
         private void IncludeWedgeBounds()

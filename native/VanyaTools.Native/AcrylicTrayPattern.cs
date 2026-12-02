@@ -25,6 +25,7 @@ namespace VanyaTools.Native
         public bool DecorativeSides { get; set; } = true;
         public bool UseWedges { get; set; }
         public bool UseLegTies { get; set; }
+        public double ExtraTenonLength { get; set; }
         public int WedgeEvery { get; set; } = 3;
         public double RetainerTabWidth { get; set; } = 20;
         public double RetainerWindowLength { get; set; } = 10;
@@ -82,6 +83,7 @@ namespace VanyaTools.Native
         public readonly List<double> Longitudinals = new List<double>();
         private readonly List<Tuple<int, double>> _tabs = new List<Tuple<int, double>>();
         private double _longTabWidth, _crossTabWidth, _sideTabHeight;
+        public double SideTabHeight { get { return _sideTabHeight; } }
 
         public static AcrylicTrayPattern Build(AcrylicTrayOptions input)
         {
@@ -94,6 +96,7 @@ namespace VanyaTools.Native
                 throw new InvalidOperationException("Число рядов и столбцов: от 1 до 20.");
             Range(o.Thickness, 1, 10, "Толщина акрила");
             Range(o.SlotClearance, 0, 0.5, "Зазор пазов");
+            Range(o.ExtraTenonLength, 0, 30, "Удлинение шипов");
             Range(o.CellWidth, 3 * o.Thickness + 2, 300, "Ширина ячейки");
             Range(o.CellDepth, 3 * o.Thickness + 2, 300, "Глубина ячейки");
             // Inactive controls cannot invalidate the current construction.
@@ -105,10 +108,15 @@ namespace VanyaTools.Native
             Range(o.RearWallHeight, o.BoardHeight, 200, "Высота задней стенки");
             p.Margin = 2 * t;
             p.InnerWidth = o.Columns * o.CellWidth + (o.Columns - 1) * t;
-            p.OverallWidth = p.InnerWidth + 2 * t;
+            p.OverallWidth = p.InnerWidth + 2 * (t + o.ExtraTenonLength);
             p._longTabWidth = Math.Min(16, o.CellDepth * 0.45);
             p._crossTabWidth = Math.Min(16, o.CellWidth * 0.45);
-            p._sideTabHeight = Math.Min(8, o.BoardHeight * 0.2);
+            // Use most of the available board height, keeping material above
+            // and below the receiving slot across its full width on the slope.
+            // A steep floor or low board needs a shorter tab to keep the socket
+            // closed; normal 15 mm boards gain a 7.7-8.8 mm tab instead of 3 mm.
+            double sideTabRoom = o.BoardHeight - 2 * t - (t + o.SlotClearance) * Math.Tan(a) - o.SlotClearance - 0.1;
+            p._sideTabHeight = Math.Min(10, Math.Min(o.BoardHeight * 0.6, sideTabRoom));
             p.ConfigureWedges(a);
             // A perpendicular laser slot must clear the swept intersection across
             // the ENTIRE floor thickness, not just t / cos(a) on one face.
@@ -121,7 +129,7 @@ namespace VanyaTools.Native
             {
                 double gridDepth = o.Rows * o.CellDepth + (o.Rows + 1) * t;
                 p.Floors.Add(new AcrylicTrayFloor { StartY = -p.Margin, EndY = gridDepth + p.Margin,
-                    FrontZ = o.UseWedges ? p._keyClearanceNormal / Math.Cos(a) + 2 * t : 2 * t + t / Math.Cos(a),
+                    FrontZ = (o.UseWedges ? p._keyClearanceNormal / Math.Cos(a) + 2 * t : 2 * t + t / Math.Cos(a)) + o.ExtraTenonLength,
                     Slope = Math.Tan(a), Cosine = Math.Cos(a), Sine = Math.Sin(a) });
                 for (int r = 0; r <= o.Rows; r++) p.AddCross(0, t / 2 + r * (o.CellDepth + t));
                 for (int r = 0; r < o.Rows; r++)
@@ -134,7 +142,7 @@ namespace VanyaTools.Native
                 {
                     double start = r * (length + 2 * t);
                     p.Floors.Add(new AcrylicTrayFloor { StartY = start, EndY = start + length,
-                        FrontZ = (o.UseWedges ? p._keyClearanceNormal + 2 * t : 3 * t) + r * o.RowRise, Cosine = 1 });
+                        FrontZ = (o.UseWedges ? p._keyClearanceNormal + 2 * t : 3 * t) + o.ExtraTenonLength + r * o.RowRise, Cosine = 1 });
                     p.AddCross(r, start + p.Margin + t / 2);
                     p.AddCross(r, start + p.Margin + 1.5 * t + o.CellDepth);
                     p._tabs.Add(Tuple.Create(r, start + p.Margin + t + o.CellDepth / 2));
@@ -192,7 +200,7 @@ namespace VanyaTools.Native
                 var tab = _tabs[tabIndex];
                 var f = Floors[tab.Item1]; double y = tab.Item2;
                 bool locked = IsLock(tabIndex, _tabs.Count);
-                double depth = locked ? _lockingTabNormal : t;
+                double depth = (locked ? _lockingTabNormal : t) + Options.ExtraTenonLength * f.Cosine;
                 longShape = Union(longShape, locked ? LongLug(f, y, depth) : Band(y - _longTabWidth / 2, y + _longTabWidth / 2,
                     f.Top(y - _longTabWidth / 2) - depth / f.Cosine,
                     f.Top(y + _longTabWidth / 2) - depth / f.Cosine, depth / f.Cosine + overlap));
@@ -225,13 +233,14 @@ namespace VanyaTools.Native
                 var cross = Crosses[i]; var f = Floors[cross.FloorIndex];
                 Geometry shape = Box(0, -cross.Bottom - cross.Height, InnerWidth, cross.Height);
                 double sideZ = SideTabBottom(cross);
-                shape = Union(shape, Box(-t, -sideZ - _sideTabHeight, t + overlap, _sideTabHeight));
-                shape = Union(shape, Box(InnerWidth - overlap, -sideZ - _sideTabHeight, t + overlap, _sideTabHeight));
+                double sideLength = t + Options.ExtraTenonLength;
+                shape = Union(shape, Box(-sideLength, -sideZ - _sideTabHeight, sideLength + overlap, _sideTabHeight));
+                shape = Union(shape, Box(InnerWidth - overlap, -sideZ - _sideTabHeight, sideLength + overlap, _sideTabHeight));
                 for (int c = 0; c < Options.Columns; c++)
                 {
                     double x = CellCenter(c);
                     bool locked = IsLock(c, Options.Columns);
-                    double depth = locked ? _lockingTabNormal / f.Cosine + t * f.Slope : CrossTabDepth;
+                    double depth = (locked ? _lockingTabNormal / f.Cosine + t * f.Slope : CrossTabDepth) + Options.ExtraTenonLength;
                     shape = Union(shape, locked ? CrossLug(x, cross.Bottom, depth) : Box(x - _crossTabWidth / 2,
                         -cross.Bottom - overlap, _crossTabWidth, depth + overlap));
                     if (locked)
@@ -260,7 +269,7 @@ namespace VanyaTools.Native
                     var tab = _tabs[r]; if (tab.Item1 != i) continue;
                     double s = f.SurfacePosition(tab.Item2), width = Options.UseWedges ? SideLugWidth : _longTabWidth / f.Cosine;
                     bool locked = IsLock(r, _tabs.Count);
-                    double length = t;
+                    double length = t + Options.ExtraTenonLength;
                     floor = Union(floor, locked ? SideLug(s, -1) : Box(-length, s - width / 2, length + overlap, width));
                     floor = Union(floor, locked ? SideLug(s, 1) : Box(InnerWidth - overlap, s - width / 2, length + overlap, width));
                     if (locked)
@@ -296,7 +305,7 @@ namespace VanyaTools.Native
         public double CellCenter(int c) { return c * (Options.CellWidth + Options.Thickness) + Options.CellWidth / 2; }
         public double SideTabBottom(AcrylicTrayCross cross)
         {
-            return cross.Bottom - Options.Thickness * Floors[cross.FloorIndex].Slope / 2 + Options.BoardHeight * 0.4;
+            return cross.Bottom - Options.Thickness * Floors[cross.FloorIndex].Slope / 2 + (Options.BoardHeight - _sideTabHeight) / 2;
         }
 
         private Geometry DisplaySide()

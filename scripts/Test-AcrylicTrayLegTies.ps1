@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayLegTieChecks'))
+param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayLegTieChecks'),[double]$TenonExtension=8)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xml.Linq,System.Web.Extensions
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -16,7 +16,7 @@ $flags=[Reflection.BindingFlags]'Instance,Public,NonPublic'
 $checks=0
 function Check($ok,[string]$message){if(-not $ok){throw $message};$script:checks++}
 function Near([double]$a,[double]$b,[double]$e=.003){Check ([Math]::Abs($a-$b)-le $e) "Expected $b, got $a"}
-function Options{[Activator]::CreateInstance($optionsType,$true)}
+function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.ExtraTenonLength=$TenonExtension;$o}
 function Build($o){$patternType.GetMethod('Build').Invoke($null,@($o))}
 function Contains($g,[double]$x,[double]$y){
     $scaled=[Windows.Media.GeometryGroup]::new();$scaled.Transform=[Windows.Media.ScaleTransform]::new(100,100);$scaled.Children.Add($g)
@@ -54,37 +54,37 @@ function Verify($o){
     $upperMin=($m.Parts|Where-Object {$_.Id-ne 'side-left'-and $_.Id-ne 'side-right'-and -not $_.Id.StartsWith('leg-tie-')-and $_.Id-notin @($lowerKeys.Id)}|ForEach-Object {$_.Faces.Bounds.Z}|Measure-Object -Minimum).Minimum
     foreach($tie in $p.LegTies){
         $bar=$p.Parts|Where-Object Id -eq $tie.Id;$mesh=$m.Parts|Where-Object Id -eq $tie.Id
-        Near $mesh.Faces.Bounds.Z ($tie.Top-$t);Near $mesh.Faces.Bounds.SizeZ $t
+        Near $mesh.Faces.Bounds.Z 0;Near $mesh.Faces.Bounds.SizeZ $tie.Height;Near $mesh.Faces.Bounds.SizeY $t
         Near $mesh.Faces.Bounds.SizeX ($p.InnerWidth+2*$p.SideLugLength)
-        Check ($tie.Y-$tie.Depth/2-ge $p.Floors[0].StartY+$t-.003) 'Tie protrudes past front foot'
-        Check ($tie.Y+$tie.Depth/2-le $p.Floors[$p.Floors.Count-1].EndY-$t+.003) 'Tie protrudes past rear foot'
-        $body=@([Windows.Point]::new(0,$tie.Y-$tie.Depth/2),[Windows.Point]::new($p.InnerWidth,$tie.Y-$tie.Depth/2),[Windows.Point]::new($p.InnerWidth,$tie.Y+$tie.Depth/2),[Windows.Point]::new(0,$tie.Y+$tie.Depth/2))
+        Check ($tie.Y-$t/2-ge $p.Floors[0].StartY+$t-.003) 'Tie protrudes past front foot'
+        Check ($tie.Y+$t/2-le $p.Floors[$p.Floors.Count-1].EndY-$t+.003) 'Tie protrudes past rear foot'
+        $body=@([Windows.Point]::new(0,0),[Windows.Point]::new($p.InnerWidth,0),[Windows.Point]::new($p.InnerWidth,$tie.Height),[Windows.Point]::new(0,$tie.Height))
         $bodyVertices=[Collections.Generic.List[Windows.Media.Media3D.Point3D]]::new()
-        foreach($z in @(($tie.Top-$t),$tie.Top)){foreach($point in $body){$bodyVertices.Add([Windows.Media.Media3D.Point3D]::new($point.X,$point.Y,$z))}}
+        foreach($y in @(($tie.Y-$t/2),($tie.Y+$t/2))){foreach($point in $body){$bodyVertices.Add([Windows.Media.Media3D.Point3D]::new($point.X,$y,$point.Y))}}
         foreach($side in @(-1,1)){
             $id=if($side-lt 0){'side-left'}else{'side-right'};$cheek=$p.Parts|Where-Object Id -eq $id
             $center=if($side-lt 0){-$t/2}else{$p.InnerWidth+$t/2}
-            Check (-not (Contains $cheek.AssemblyGeometry $tie.Y (-$tie.Top+$t/2))) 'Closed receiving slot is filled'
-            Check (Contains $cheek.AssemblyGeometry $tie.Y (-$tie.Top+$t+$o.SlotClearance/2+$t/2)) 'Material below slot is missing'
-            Check (Contains $bar.AssemblyGeometry .01 ($tie.Y+$tie.Depth/2-.2)) 'Missing inner shoulder'
+            Check (-not (Contains $cheek.AssemblyGeometry $tie.Y (-$tie.Height/2))) 'Closed receiving slot is filled'
+            Check (Contains $cheek.AssemblyGeometry $tie.Y (-$t/2)) 'Material below slot is missing'
+            Check (Contains $bar.AssemblyGeometry .01 (-.2)) 'Missing inner shoulder'
             $atRest=[TrayTieFit]::Collision($bodyVertices.ToArray(),$cheek.AssemblyGeometry,0,$center,$t,0,0,1,0)
             Check ($atRest-lt .005) 'Shoulder overlaps cheek at assembly width'
             $pushed=[TrayTieFit]::Collision($bodyVertices.ToArray(),$cheek.AssemblyGeometry,0,($center-$side*.4),$t,0,0,1,0)
             Check ($pushed-gt .1) 'Cheek can move inward through the shoulder'
             $key=$lowerKeys|Where-Object {$_.ParentId-eq $tie.Id-and ($_.Origin.X-lt 0)-eq ($side-lt 0)}
             Check ($null-ne $key) 'Missing outer key on a foot'
-            Near $key.U.X 0;Near $key.U.Y 0;Near $key.U.Z -1
+            Near $key.U.X 0;Near $key.U.Y 1;Near $key.U.Z 0
             $maxZ=[double]0;$blocked=[double]0
             foreach($loop in $key.ConvexPieces){
                 $v=Vertices $key $t $loop
                 foreach($point in $v){Check ($point.Z-ge -.003) 'Key penetrates table';$maxZ=[Math]::Max($maxZ,$point.Z)}
                 Check (([TrayTieFit]::Collision($v,$cheek.AssemblyGeometry,0,$center,$t,0,0,1,0))-lt .005) 'Outside key intersects the cheek at rest'
-                Check (([TrayTieFit]::Collision($v,$bar.AssemblyGeometry,2,0,$t,0,$tie.Top,1,0))-lt .005) 'Key cannot pass through its ear window'
+                Check (([TrayTieFit]::Collision($v,$bar.AssemblyGeometry,1,$tie.Y,$t,0,0,1,0))-lt .005) 'Key cannot pass through its ear window'
                 $blocked+=[TrayTieFit]::Collision($v,$cheek.AssemblyGeometry,0,($center+$side*($o.RetainerThicknessClearance/2+.4)),$t,0,0,1,0)
                 foreach($other in $p.Wedges){if($other.Id-eq $key.Id){continue};foreach($piece in $other.ConvexPieces){Check (-not [TrayTieFit]::WedgesOverlap($v,(Vertices $other $t $piece))) 'Fastener heads overlap'}}
             }
             Check ($blocked-gt .1) 'Foot can splay outward past the key'
-            Check ($upperMin-ge $maxZ+.28) "Lower head collides with upper assembly: upper=$upperMin, key=$maxZ, lift=$($p.LegSupportLift), t=$t angle=$($o.AngleDegrees) locks=$($o.UseWedges)"
+            Check ($upperMin-ge [Math]::Max($maxZ,$tie.Height)+.28) "Vertical tie collides with upper assembly: upper=$upperMin, key=$maxZ, height=$($tie.Height), lift=$($p.LegSupportLift), t=$t angle=$($o.AngleDegrees) locks=$($o.UseWedges)"
         }
     }
     $p
@@ -97,7 +97,7 @@ foreach($t in @(2,3)){
     }
 }
 $o=Options;$o.UseLegTies=$true;$o.Rows=1;$p=Verify $o
-Check ($p.LegTies.Count-eq 1) 'Shallow tray contains overlapping ties'
+Check ($p.LegTies.Count-eq 2) 'Normal one-row tray lost its two vertical ties'
 $o=Options;$o.UseLegTies=$true;$o.Columns=1;$p=Verify $o
 $o=Options;$o.UseLegTies=$true;$o.UseWedges=$true;$p=Verify $o
 Check ($p.LegTies.Count-eq 2) 'Normal tray needs front and rear connections'
