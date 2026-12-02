@@ -69,5 +69,11 @@ $last=$scene.Assembly;(Field '_rows').Text='0';Pump;Rejected $last
 (Field '_wedges').IsChecked=$false;Pump;Valid
 (Field '_legTies').IsChecked=$false;Pump;Valid
 (Field '_retainerTabWidth').Text='invalid';Pump;Valid
+(Field '_stemExtension').Text='invalid';Pump;Valid
+Check (-not (Field '_stemExtension').IsEnabled) 'Inactive stem field remains enabled'
+(Field '_retainerTabWidth').Text='20';$last=$scene.Assembly
+(Field '_legTies').IsChecked=$true;Pump;Rejected $last
+(Field '_stemExtension').Text='8';Pump;Valid
+Check ((Field '_stemExtension').IsEnabled) 'Active stem field remains disabled'
 (Field '_timer').Stop();SetField '_largeScene' $null;SetField '_largeMessage' $null
 Write-Output "Passed $checks tray preview continuity checks. Artifacts: $OutputDirectory"

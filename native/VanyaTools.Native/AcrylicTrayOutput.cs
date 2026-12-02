@@ -136,6 +136,7 @@ namespace VanyaTools.Native
                 legSupportLiftMm = p.LegSupportLift,
                 wedges = p.Wedges.Select(w => new { id = w.Id, parent = w.ParentId, floor = w.FloorIndex < 0 ? (int?)null : w.FloorIndex + 1, tab = w.TabIndex + 1, side = w.Side,
                     headWidthMm = w.HeadWidth, heightMm = w.Shape.Bounds.Width, thicknessMm = p.Options.Thickness,
+                    stemLengthMm = w.StemLength, stemExtensionMm = p.Options.WedgeStemExtension,
                     headHeightMm = w.HeadLength, gripWindowWidthMm = w.GripWidth, gripWindowHeightMm = w.GripHeight,
                     tipWidthMm = w.TipWidth, neckWidthMm = w.NeckWidth }).ToArray(),
                 parts = p.Parts.Select((v, i) => new { number = i + 1, id = v.Id, name = v.Name, widthMm = v.Width, heightMm = v.Height }).ToArray()
@@ -159,8 +160,8 @@ namespace VanyaTools.Native
             b.AppendLine("Боковины: " + (o.DecorativeSides ? "витринные, с плавными уступами и скруглениями" : "прямой профиль"));
             b.AppendLine("Габариты с боковинами: " + N(p.OverallWidth) + " × " + N(p.OverallDepth) + " × " + N(p.Height) + " мм.");
             b.AppendLine("Зазор пазов (полный): " + N(o.SlotClearance) + " мм; это не компенсация ширины лазерного реза.");
-            b.AppendLine("Боковой шип поперечного разделителя: высота " + N(p.SideTabHeight) + " мм, полная длина " + N(o.Thickness + o.ExtraTenonLength) + " мм. Ответные пазы увеличены вместе с высотой шипов; при большом угле высота ограничена перемычками боковины.");
-            b.AppendLine("Удлинение всех шипов: " + N(o.ExtraTenonLength) + " мм. Окна грибочков остаются у удерживаемых граней; удлинённый конец выступает дальше. Высота под дном учитывает дополнительные  " + N(o.ExtraTenonLength) + " мм нижних шипов.");
+            b.AppendLine("Боковой шип поперечного разделителя: высота " + N(p.SideTabHeight) + " мм, длина " + N(o.Thickness) + " мм. При большом угле высота ограничена перемычками боковины.");
+            b.AppendLine("Удлинение ножки отдельного вставного грибочка: " + N(o.WedgeStemExtension) + " мм. Шляпка и окошко захвата сохраняют размер. Шипы стенок, дна и стяжек не удлиняются.");
             if (p.LegTies.Count > 0)
             {
                 b.AppendLine("Вертикальные нижние стяжки: " + p.LegTies.Count + " шт., расстояние между плечиками " + N(p.InnerWidth) + " мм; высота полосы " + N(p.LegTies[0].Height) + " мм. Стяжки стоят нижней кромкой на столе.");
@@ -194,7 +195,7 @@ namespace VanyaTools.Native
             if (o.UseWedges)
             {
                 b.AppendLine("5. В окошки нижних шипов вставьте цельные грибочки ножкой вперёд вдоль дна. Их широкая плоскость параллельна дну; толщина грибочка удерживает дно на шипе. Короткая ножка слегка расширяется к шляпке. Сам грибочек удерживается посадкой в окошке.");
-                b.AppendLine("6. В окошки боковых шипов дна вставьте оставшиеся грибочки " + (o.ExtraTenonLength > 0 ? "снизу вверх, чтобы шляпки не пересекались с удлинёнными торцами разделителей" : "сверху") + ". Плоскость шляпки параллельна боковине, толщина фиксатора упирается в наружную грань стенки и удерживает её от раздвижения. Клей не нужен.");
+                b.AppendLine("6. В окошки боковых шипов дна вставьте оставшиеся грибочки сверху. Плоскость шляпки параллельна боковине, толщина фиксатора упирается в наружную грань стенки и удерживает её от раздвижения. Клей не нужен.");
                 b.AppendLine("Толщина грибочков равна толщине акрила лотка. Устанавливайте рукой, без ударов. Сначала вырежьте пробный стык под свой лист и ширину реза; акрил не должен изгибаться.");
                 foreach (var wedge in p.Wedges) b.AppendLine("Грибочек " + wedge.Number + " → " + wedge.ParentId + ", шип " + (wedge.TabIndex + 1) + (wedge.Side ? " (боковой)" : " (под дном)"));
             }

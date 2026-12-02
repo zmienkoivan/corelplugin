@@ -1,5 +1,5 @@
-[CmdletBinding()]
-param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayLegTieChecks'),[double]$TenonExtension=8)
+﻿[CmdletBinding()]
+param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayLegTieChecks'),[Alias('TenonExtension')][double]$StemExtension=8)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xml.Linq,System.Web.Extensions
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -16,7 +16,7 @@ $flags=[Reflection.BindingFlags]'Instance,Public,NonPublic'
 $checks=0
 function Check($ok,[string]$message){if(-not $ok){throw $message};$script:checks++}
 function Near([double]$a,[double]$b,[double]$e=.003){Check ([Math]::Abs($a-$b)-le $e) "Expected $b, got $a"}
-function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.ExtraTenonLength=$TenonExtension;$o}
+function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.WedgeStemExtension=$StemExtension;$o}
 function Build($o){$patternType.GetMethod('Build').Invoke($null,@($o))}
 function Contains($g,[double]$x,[double]$y){
     $scaled=[Windows.Media.GeometryGroup]::new();$scaled.Transform=[Windows.Media.ScaleTransform]::new(100,100);$scaled.Children.Add($g)
@@ -97,7 +97,7 @@ foreach($t in @(2,3)){
     }
 }
 $o=Options;$o.UseLegTies=$true;$o.Rows=1;$p=Verify $o
-Check ($p.LegTies.Count-eq 2) 'Normal one-row tray lost its two vertical ties'
+Check ($p.LegTies.Count-eq $(if($StemExtension-ge 8){1}else{2})) 'Shallow tray ties do not fit the actual stem lengths'
 $o=Options;$o.UseLegTies=$true;$o.Columns=1;$p=Verify $o
 $o=Options;$o.UseLegTies=$true;$o.UseWedges=$true;$p=Verify $o
 Check ($p.LegTies.Count-eq 2) 'Normal tray needs front and rear connections'

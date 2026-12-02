@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTraySideTabChecks'))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
@@ -63,28 +63,44 @@ $o=Options;$o.DecorativeSides=$false;$null=Verify $o
 $o=Options;$o.BoardHeight=30;$o.RearWallHeight=30;$p=Verify $o;Near $p.SideTabHeight 10
 foreach($angle in @(0,20,60)){foreach($locks in @($false,$true)){
     $o=Options;$o.AngleDegrees=$angle;$o.UseWedges=$locks;$o.UseLegTies=$true;$before=Build $o
-    $o.ExtraTenonLength=8;$after=Verify $o
+    $o.WedgeStemExtension=8;$after=Verify $o
     Near $after.SideTabHeight $before.SideTabHeight
     for($i=0;$i-lt $after.Crosses.Count;$i++){
         $id="cross-$($i+1)";$a=$after.Parts|Where-Object Id -eq $id;$b=$before.Parts|Where-Object Id -eq $id
-        Near ($a.AssemblyBounds.Width-$b.AssemblyBounds.Width) 16
-        Near (($a.AssemblyBounds.Bottom+$after.Crosses[$i].Bottom)-($b.AssemblyBounds.Bottom+$before.Crosses[$i].Bottom)) 8
-        Near $a.AssemblyBounds.Left (-$o.Thickness-8)
+        Near ($a.AssemblyBounds.Width-$b.AssemblyBounds.Width) 0
+        Near (($a.AssemblyBounds.Bottom+$after.Crosses[$i].Bottom)-($b.AssemblyBounds.Bottom+$before.Crosses[$i].Bottom)) 0
+        Near $a.AssemblyBounds.Left (-$o.Thickness)
     }
     $a=$after.Parts|Where-Object Kind -eq 'long'|Select-Object -First 1;$b=$before.Parts|Where-Object Kind -eq 'long'|Select-Object -First 1
     $tabY=$after.Floors[0].StartY+$after.Margin+$o.Thickness+$o.CellDepth/2
-    Near (((BottomAt $a.AssemblyGeometry $tabY)+$after.Floors[0].FrontZ)-((BottomAt $b.AssemblyGeometry $tabY)+$before.Floors[0].FrontZ)) 8
+    Near (((BottomAt $a.AssemblyGeometry $tabY)+$after.Floors[0].FrontZ)-((BottomAt $b.AssemblyGeometry $tabY)+$before.Floors[0].FrontZ)) 0
     for($i=0;$i-lt $after.Floors.Count;$i++){
         $id="floor-$($i+1)";$a=$after.Parts|Where-Object Id -eq $id;$b=$before.Parts|Where-Object Id -eq $id
-        Near ($a.AssemblyBounds.Width-$b.AssemblyBounds.Width) 16
+        Near ($a.AssemblyBounds.Width-$b.AssemblyBounds.Width) 0
         Check ($after.Floors[$i].Slots.Count-eq $before.Floors[$i].Slots.Count) 'Extension changed the receiving slots'
-        for($k=0;$k-lt $after.Floors[$i].Slots.Count;$k++){Check ($after.Floors[$i].Slots[$k]-eq $before.Floors[$i].Slots[$k]) 'Extension enlarged a floor slot'}
+        for($k=0;$k-lt $after.Floors[$i].Slots.Count;$k++){Check ($after.Floors[$i].Slots[$k]-eq $before.Floors[$i].Slots[$k]) 'Stem extension enlarged a floor slot'}
     }
-    foreach($tie in $after.LegTies){$a=$after.Parts|Where-Object Id -eq $tie.Id;$b=$before.Parts|Where-Object Id -eq $tie.Id;Near ($a.Width-$b.Width) 16;Near $a.Height $b.Height}
+    foreach($tie in $after.LegTies){$a=$after.Parts|Where-Object Id -eq $tie.Id;$b=$before.Parts|Where-Object Id -eq $tie.Id;Near ($a.Width-$b.Width) 0;Near $a.Height $b.Height}
+    foreach($key in $after.Wedges){
+        $original=$before.Wedges|Where-Object Id -eq $key.Id
+        Near ($key.StemLength-$original.StemLength) 8
+        Near ($key.Shape.Bounds.Width-$original.Shape.Bounds.Width) 8
+        Near $key.HeadWidth $original.HeadWidth;Near $key.HeadLength $original.HeadLength
+        Check ($key.GripOpening.Bounds-eq $original.GripOpening.Bounds) 'Stem extension changed the head grip'
+        Near $key.Opening.Bounds.Width $original.Opening.Bounds.Width;Near $key.Opening.Bounds.Height $original.Opening.Bounds.Height
+    }
+
 }}
-$o=Options;$o.UseLegTies=$true;$o.UseWedges=$true;$o.ExtraTenonLength=8;$p=Verify $o
+$o=Options;$o.UseLegTies=$true;$o.UseWedges=$true;$o.WedgeStemExtension=8;$p=Verify $o
+Check ($null-eq $optionsType.GetProperty('ExtraTenonLength')) 'Incorrect structural extension option survived'
+Near ($p.Wedges|Where-Object Side|Select-Object -First 1).StemLength 13.4
 Check ($p.SideTabHeight-ge 7.5-and $p.SideTabHeight-lt 8) 'Default socket is still the old 3 mm nub'
 New-Item -ItemType Directory -Path $OutputDirectory -Force|Out-Null
+$exportType=$assembly.GetType('VanyaTools.Native.AcrylicTrayOutput',$true)
+$saved=$exportType.GetMethod('Save').Invoke($null,@([string]$OutputDirectory,$p))
+$meta=Get-Content -LiteralPath (Join-Path $saved 'parameters.json') -Raw|ConvertFrom-Json
+Near $meta.options.WedgeStemExtension 8
+Near ($meta.wedges|Where-Object side|Select-Object -First 1).stemLengthMm 13.4
 $scene=[Activator]::CreateInstance($sceneType,$true);$scene.ShowSamples=$false;$scene.Set($p);$scene.Measure([Windows.Size]::new(1000,620));$scene.Arrange([Windows.Rect]::new(0,0,1000,620))
 function Render([string]$name){
     $encoder=[Windows.Media.Imaging.PngBitmapEncoder]::new();$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($scene.RenderPng(1200)))

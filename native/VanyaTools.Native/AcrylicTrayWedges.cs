@@ -50,10 +50,12 @@ namespace VanyaTools.Native
             // A closed grip window leaves one sheet-thickness of material on
             // every side. Reserve room between the crossing mushroom heads.
             double headSpacing = _capWidth + 2 * _capLength + 0.8 * t + gap;
+            headSpacing = Math.Max(headSpacing, _capWidth + 0.8 * t + 2 * o.WedgeStemExtension + gap);
             if (o.UseWedges)
             {
                 Range(o.CellWidth, Math.Max(Math.Max(6 * t + 2, o.RetainerTabWidth + 2 * t + o.SlotClearance), headSpacing), 300, "Ширина ячейки для фиксаторов");
-                Range(o.CellDepth, Math.Max(6 * t + 2, o.RetainerTabWidth), 300, "Глубина ячейки для фиксаторов");
+                Range(o.CellDepth, Math.Max(Math.Max(6 * t + 2, o.RetainerTabWidth),
+                    _capLength + 0.8 * t + o.WedgeStemExtension + Math.Max(0.3, o.SlotClearance)), 300, "Глубина ячейки для фиксаторов");
             }
             // Keep the requested window envelope exact (3.2 x 10 for 3 mm).
             // The corner radius fits entirely in the sheet-thickness clearance,
@@ -66,9 +68,10 @@ namespace VanyaTools.Native
             _lockingTabNormal = _windowMiddle + (t + gap) / 2 + t;
             // Preserve the existing supporting cheek profile and floor height.
             _keyClearanceNormal = Math.Max(_lockingTabNormal, 3.5 * t + o.SlotClearance);
+            _keyClearanceNormal = Math.Max(_keyClearanceNormal, o.WedgeStemExtension - 0.6 * t + 0.3);
             if (o.UseWedges) _longTabWidth = _crossTabWidth = o.RetainerTabWidth;
             SideLugWidth = o.RetainerTabWidth;
-            SideLugLength = 3 * t + gap + o.ExtraTenonLength;
+            SideLugLength = 3 * t + gap;
             SideLugRadius = Math.Min(t / 2, SideLugWidth / 4);
         }
         private Geometry LugProfile(double length, double width)
@@ -153,7 +156,8 @@ namespace VanyaTools.Native
         {
             double t = Options.Thickness;
             // A single rigid stem, with a short rounded head and no spring
-            // arms. Keep only 0.4t beyond each receiving face. The 3 mm side
+            // arms. Extend only the tip side of the separate key's stem.
+            // Keep the head and the near receiving face anchored. The 3 mm side
             // key keeps its broad 10 mm stem. Only the head grows to provide
             // a closed extraction window with solid surrounding material.
             // Anchor the taper at the NEAR face, so longer oblique passages
@@ -161,10 +165,10 @@ namespace VanyaTools.Native
             double allowance = 0.4 * t;
             headAllowance = Math.Max(allowance, headAllowance);
             double start = -passingThickness / 2 - headAllowance;
-            double end = passingThickness / 2 + allowance;
+            double end = passingThickness / 2 + allowance + Options.WedgeStemExtension;
             double stemLength = end - start;
             double nearWidth = Options.RetainerWindowLength - 0.01;
-            double taper = (nearWidth - _keyTip) / (passingThickness + allowance);
+            double taper = (nearWidth - _keyTip) / (passingThickness + allowance + Options.WedgeStemExtension);
             double neckWidth = nearWidth + taper * headAllowance;
             double center = _capWidth / 2;
             var stem = new[] { new Point(start, center - neckWidth / 2), new Point(end, center - _keyTip / 2),
@@ -220,9 +224,6 @@ namespace VanyaTools.Native
             // axis: its broad head now lies PARALLEL to the supporting cheek.
             // The sheet thickness bears against that cheek's outside face.
             key.U = down; key.V = new Vector3D(0, f.Cosine, f.Sine); key.Side = true;
-            // Extended cross-strip ends occupy the space above the floor ear.
-            // Insert this key from below so its head clears those longer tabs.
-            if (Options.ExtraTenonLength > 0) key.U = -down;
             key.Opening = hole; key.Opening.Freeze();
         }
         private void IncludeWedgeBounds()

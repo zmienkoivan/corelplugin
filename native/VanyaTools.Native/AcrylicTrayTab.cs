@@ -15,7 +15,7 @@ namespace VanyaTools.Native
     {
         private readonly Action<string, bool> _status;
         private readonly ComboBox _mode;
-        private readonly TextBox _columns, _rows, _width, _depth, _height, _rearHeight, _angle, _rise, _thickness, _clearance, _tenonExtension;
+        private readonly TextBox _columns, _rows, _width, _depth, _height, _rearHeight, _angle, _rise, _thickness, _clearance, _stemExtension;
         private readonly FrameworkElement _angleRow, _riseRow;
         private readonly CheckBox _decorative;
         private readonly CheckBox _wedges;
@@ -84,7 +84,7 @@ namespace VanyaTools.Native
             _rise = Number(panel, "Подъём следующего ряда, мм", "15", out _riseRow);
             _thickness = Number(panel, "Толщина акрила, мм", "3");
             _clearance = Number(panel, "Полный зазор пазов, мм", "0,1");
-            _tenonExtension = Number(panel, "Удлинение всех шипов, мм", "8");
+            _stemExtension = Number(panel, "Удлинение ножки грибочка, мм", "8");
             _wedges = new CheckBox { Content = "Разборная сборка: шипы и грибочки", IsChecked = false,
                 FontSize = 11, Margin = new Thickness(0, 3, 0, 5) };
             panel.Children.Add(_wedges); _wedges.Checked += (_, __) => Changed(); _wedges.Unchecked += (_, __) => Changed();
@@ -129,7 +129,7 @@ namespace VanyaTools.Native
                 AngleDegrees = plane ? Read(_angle, "Угол дна") : 0,
                 RowRise = plane ? 0 : Read(_rise, "Подъём ряда"), Thickness = Read(_thickness, "Толщина акрила"),
                 SlotClearance = Read(_clearance, "Зазор пазов"), DecorativeSides = _decorative.IsChecked == true,
-                ExtraTenonLength = Read(_tenonExtension, "Удлинение шипов"),
+                WedgeStemExtension = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_stemExtension, "Удлинение ножки грибочка") : 0,
                 UseWedges = _wedges.IsChecked == true, UseLegTies = _legTies.IsChecked == true,
                 RetainerTabWidth = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_retainerTabWidth, "Ширина ушка") : 20,
                 RetainerWindowLength = _wedges.IsChecked == true || _legTies.IsChecked == true ? Read(_retainerWindowLength, "Длина окна") : 10,
@@ -150,6 +150,7 @@ namespace VanyaTools.Native
             _riseRow.Visibility = _mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             _wedgeRow.Visibility = _wedges.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             _retainerRows.Visibility = _wedges.IsChecked == true || _legTies.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            _stemExtension.IsEnabled = _wedges.IsChecked == true || _legTies.IsChecked == true;
             bool parametersReady = false;
             try
             {
@@ -167,8 +168,9 @@ namespace VanyaTools.Native
                     p.Options.Columns * p.Options.Rows + " ячеек · " + p.Parts.Count + " деталей · дно: " + p.Floors.Count + " шт.\n" +
                     "Поперечный паз в дне: " + F(p.CrossSlotWidth) + " мм";
                 _summary.Text += "\nЗадняя стенка: " + F(p.Options.RearWallHeight) + " мм · остальные борта: " + F(p.Options.BoardHeight) + " мм";
-                _summary.Text += "\nБоковой шип разделителя: высота " + F(p.SideTabHeight) + " мм · длина " + F(p.Options.Thickness + p.Options.ExtraTenonLength) + " мм";
-                _summary.Text += "\nВсе шипы удлинены на " + F(p.Options.ExtraTenonLength) + " мм";
+                _summary.Text += "\nБоковой шип разделителя: высота " + F(p.SideTabHeight) + " мм · длина " + F(p.Options.Thickness) + " мм";
+                _summary.Text += "\nНожка вставного грибочка удлинена на " + F(p.Options.WedgeStemExtension) + " мм";
+                if (p.Wedges.Count > 0) _summary.Text += "\nДлина ножки первого грибочка: " + F(p.Wedges[0].StemLength) + " мм";
                 if (p.Wedges.Count > 0) _summary.Text += "\nГрибочки из того же акрила: " + p.Wedges.Count + " шт. · в 3D выделены золотым";
                 if (p.Wedges.Count > 0) _summary.Text += "\nНижние грибочки параллельны дну, боковые — боковине";
                 var sideKey = p.Wedges.Find(key => key.Side);

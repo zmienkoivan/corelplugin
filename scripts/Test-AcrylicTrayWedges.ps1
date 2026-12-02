@@ -1,5 +1,5 @@
-[CmdletBinding()]
-param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayWedgeChecks'),[double]$TenonExtension=0)
+﻿[CmdletBinding()]
+param([string]$OutputDirectory=(Join-Path $env:TEMP 'VanyaTrayWedgeChecks'),[Alias('TenonExtension')][double]$StemExtension=0)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xml.Linq
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -15,7 +15,7 @@ $flags=[Reflection.BindingFlags]'Instance,Public,NonPublic'
 $checks=0
 function Check($value,[string]$message){if(-not $value){throw $message};$script:checks++}
 function Near([double]$a,[double]$b,[double]$tolerance=0.002){Check ([Math]::Abs($a-$b)-le $tolerance) "Expected $b, got $a"}
-function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.UseWedges=$true;$o.ExtraTenonLength=$TenonExtension;$o}
+function Options{$o=[Activator]::CreateInstance($optionsType,$true);$o.UseWedges=$true;$o.WedgeStemExtension=$StemExtension;$o}
 function Build($o){$patternType.GetMethod('Build').Invoke($null,@($o))}
 function Vertices($key,[double]$thickness,[Windows.Point[]]$outline){
     $vertices=[Collections.Generic.List[Windows.Media.Media3D.Point3D]]::new()
@@ -105,7 +105,7 @@ function Verify($p){
         Check ($key.StemLength-ge $key.PassingThickness+0.8*$t-0.002) 'Stem is too short for its receiving panel'
         Near $key.Shape.Bounds.Width ($key.StemLength+$key.HeadLength)
         Near $key.HeadLength (2*$t+$key.GripHeight)
-        if($key.Side){Near $key.Shape.Bounds.Width (3.8*$t+$key.GripHeight)}
+        if($key.Side){Near $key.Shape.Bounds.Width (3.8*$t+$key.GripHeight+$p.Options.WedgeStemExtension)}
         Check ($key.Shape.GetFlattenedPathGeometry().Figures.Count-eq 2) 'Missing closed grip window or unexpected cuts'
         Check ($key.GripOpening.GetArea()-gt 0) 'Grip window has no area'
         $grip=$key.GripOpening.Bounds
@@ -156,7 +156,7 @@ function Verify($p){
 }
 $o=Options;$p=Build $o;Check ($p.Wedges.Count-eq 18) 'Wrong default lock count'
 foreach($thickness in @(2,3)){foreach($angle in @(0,20,45,60)){$o=Options;$o.Thickness=$thickness;$o.AngleDegrees=$angle;Verify (Build $o)}}
-foreach($case in @(@(2,28),@(3,35))){$o=Options;$o.Thickness=$case[0];$o.CellWidth=$case[1];Verify (Build $o)}
+foreach($case in @(@(2,$(if($StemExtension-gt 0){32}else{28})),@(3,35))){$o=Options;$o.Thickness=$case[0];$o.CellWidth=$case[1];Verify (Build $o)}
 $o=Options;$o.RetainerTabWidth=18;$o.RetainerWindowLength=8;$o.RetainerThicknessClearance=0.3;Verify (Build $o)
 $o=Options;$o.RetainerThicknessClearance=0;Verify (Build $o)
 $o=Options;$o.Columns=1;$o.Rows=1;Verify (Build $o)
@@ -185,7 +185,7 @@ function SavePng([string]$name){$bitmap=$scene.RenderPng(1000);$encoder=[Windows
 SavePng 'wedge-side.png';$scene.GetType().GetField('_pitch',$flags).SetValue($scene,-35.0);$scene.Fit();SavePng 'wedges-underneath.png'
 # Draw the actual cut profile upright, with no independent illustration shape.
 $profile=$p.Wedges[0].Shape.Clone();$transform=[Windows.Media.TransformGroup]::new();$transform.Children.Add([Windows.Media.RotateTransform]::new(90));$profile.Transform=$transform
-$bounds=$profile.Bounds;$scale=26.0;$drawing=[Windows.Media.DrawingVisual]::new();$dc=$drawing.RenderOpen()
+$bounds=$profile.Bounds;$scale=[Math]::Min(26.0,230.0/$bounds.Height);$drawing=[Windows.Media.DrawingVisual]::new();$dc=$drawing.RenderOpen()
 $dc.DrawRectangle([Windows.Media.Brushes]::White,$null,[Windows.Rect]::new(0,0,600,340))
 $dc.PushTransform([Windows.Media.TranslateTransform]::new(300-($bounds.X+$bounds.Width/2)*$scale,35-$bounds.Y*$scale));$dc.PushTransform([Windows.Media.ScaleTransform]::new($scale,$scale))
 $dc.DrawGeometry([Windows.Media.BrushConverter]::new().ConvertFromString('#d3b57a'),[Windows.Media.Pen]::new([Windows.Media.Brushes]::SaddleBrown,0.06),$profile);$dc.Pop();$dc.Pop()
