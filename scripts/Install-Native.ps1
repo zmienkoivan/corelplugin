@@ -50,7 +50,9 @@ if (-not $CorelAddonsPath) {
 }
 
 $installPath = Join-Path $CorelAddonsPath "VanyaToolsNative"
+. (Join-Path $PSScriptRoot 'CanvasPackage.ps1')
 try {
+    Copy-PublicCanvasPayload -Source (Join-Path $repoRoot 'addon\VanyaApparelCanvas') -Target (Join-Path $CorelAddonsPath 'VanyaApparelCanvas')
     if (-not (Test-Path -LiteralPath $installPath)) {
         New-Item -ItemType Directory -Path $installPath | Out-Null
     }

@@ -58,6 +58,16 @@ $updaterScript = Join-Path $releaseDir "Update.ps1"
 $updaterBat = Join-Path $releaseDir "UPDATE.bat"
 $updaterExe = Join-Path $releaseDir "VanyaTools.Updater.exe"
 $zipPath = Join-Path $releaseDir "VanyaToolsNative.zip"
+$canvasHelper = Join-Path $releaseDir 'CanvasPackage.ps1'
+Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts\CanvasPackage.ps1') -Destination $canvasHelper -Force
+. $canvasHelper
+$canvasDir = Join-Path $releaseDir 'VanyaApparelCanvas'
+Copy-PublicCanvasPayload -Source (Join-Path $repoRoot 'addon\VanyaApparelCanvas') -Target $canvasDir
+# Fail on stale extra payload left by a previous build.
+$expectedCanvasPaths = @($canvasPayload | ForEach-Object { Join-Path $canvasDir $_ })
+foreach ($file in Get-ChildItem -LiteralPath $canvasDir -Recurse -File -Force) {
+    if ($expectedCanvasPaths -notcontains $file.FullName) { throw "Unexpected canvas file: $($file.Name)" }
+}
 
 if (Test-Path -LiteralPath $packageDir) {
     Remove-Item -LiteralPath $packageDir -Recurse -Force
@@ -130,7 +140,7 @@ if (Test-Path -LiteralPath $zipPath) {
     Remove-Item -LiteralPath $zipPath -Force
 }
 
-Compress-Archive -Path @($packageDir, $installScript, $batPath, $readmePath, $updaterScript, $updaterBat, $updaterExe) -DestinationPath $zipPath
+Compress-Archive -Path @($packageDir, $canvasDir, $canvasHelper, $installScript, $batPath, $readmePath, $updaterScript, $updaterBat, $updaterExe) -DestinationPath $zipPath
 
 Write-Host ""
 Write-Host "Пакет аддона собран:" -ForegroundColor Green

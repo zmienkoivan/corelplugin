@@ -95,6 +95,11 @@ namespace VanyaTools.Native
             var panel = new StackPanel { Margin = new Thickness(6) };
             Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = panel };
+            panel.Children.Add(Button("Холст лекал · передать графику", (_, __) =>
+            {
+                try { CorelApp.Get().FrameWork.ShowDocker("43bd0afd-f0dd-4135-ae2d-7a17c977b91e"); }
+                catch (Exception ex) { _status("Не удалось открыть панель «Холст лекал». " + ex.Message, true); }
+            }));
             panel.Children.Add(Note("Выделите референс с видами спереди и сзади. Один запуск — комплект развёрток."));
 
             var previews = new UniformGrid { Columns = 2 };

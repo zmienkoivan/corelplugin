@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Холст лекал</title>
+<style>
+:root{font-family:Segoe UI,Arial,sans-serif;color:#1b2b3c;background:#eef1f5;color-scheme:light;--accent:#125fc5;--border:#dce2e9}*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button{border:1px solid var(--border);background:white;color:inherit;padding:9px 13px;border-radius:7px;cursor:pointer}button:hover{background:#edf4ff}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #70a5f1;outline-offset:2px}.primary{background:#155fc3;border-color:#155fc3;color:white}.primary:hover{background:#084caa}header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:17px 24px;background:white;border-bottom:1px solid var(--border)}h1{font-size:21px;font-weight:600;margin:0}header span{font-size:13px;color:#627181}.actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.workspace{display:grid;grid-template-columns:255px minmax(0,1fr);gap:14px;padding:14px;max-width:1800px;margin:auto}aside{background:white;border:1px solid var(--border);border-radius:11px;padding:18px;align-self:start}aside h2{font-size:16px;margin:0 0 15px;font-weight:600}.field{display:block;margin-bottom:20px;font-size:13px;color:#4f6274}.field select{width:100%;margin-top:7px;padding:9px;background:white;border:1px solid var(--border);border-radius:6px;color:#1b2b3c}.field .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}.field output{font-variant-numeric:tabular-nums;color:#18324b}.field input[type=range]{width:100%;accent-color:var(--accent)}.checks{display:grid;gap:12px;padding-top:4px;font-size:13px}.checks label{display:flex;align-items:center;gap:7px;line-height:1.35}.checks input{accent-color:var(--accent);width:16px;height:16px}.help{font-size:13px;color:#647484;line-height:1.5;margin:20px 0 0}.main{min-width:0}.toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;margin-bottom:10px}.toolbar .group{display:flex;gap:5px;flex-wrap:wrap}.tool[aria-pressed=true]{background:#e2edfc;border-color:#b0c9ed;color:#0a4b9e}.stage{position:relative;width:100%;height:clamp(450px,calc(100vh - 190px),850px);overflow:hidden;background:#e8ecf1;border:1px solid #d6dde5;border-radius:10px;touch-action:none}.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.stage canvas#interaction{touch-action:none;cursor:grab}.stage canvas#interaction.dragging{cursor:grabbing}.status{min-height:39px;padding:11px 3px 4px;display:flex;justify-content:space-between;gap:15px;font-size:13px;color:#506376}.status span:last-child{text-align:right;font-variant-numeric:tabular-nums}.notice{font-size:12px;line-height:1.5;color:#6b7987;padding:2px 3px}input[type=file]{display:none}.error{color:#b42433}#filename{display:block;color:#1d3853;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:14px}#fileLoad{width:100%;margin-bottom:10px}.small-actions{display:flex;gap:6px;margin-top:18px}.small-actions button{flex:1;font-size:12px;padding:8px}.tag{display:inline-block;background:#e7eef8;color:#45617f;font-size:11px;border-radius:4px;padding:3px 6px;margin-top:6px}@media(max-width:950px){header{padding:14px 16px}.workspace{grid-template-columns:210px minmax(0,1fr);padding:10px;gap:10px}aside{padding:14px}.actions button{font-size:13px;padding:8px 10px}.stage{height:620px}}@media(max-width:700px){header{align-items:flex-start;flex-direction:column;gap:10px}h1{font-size:19px}.workspace{display:flex;flex-direction:column}.main{order:0}aside{order:1;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px}aside h2,aside .upload,aside .help{grid-column:1/-1}.field{margin-bottom:5px}.checks{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}.stage{height:440px}.status{flex-direction:column;gap:4px}.status span:last-child{text-align:left}.small-actions{margin-top:0}}@media(max-width:420px){aside{grid-template-columns:1fr}.checks{grid-template-columns:1fr}.actions{width:100%}.actions button{flex:1}.toolbar button{font-size:12px;padding:8px}.stage{height:390px}}
+.upload{margin-bottom:20px}.upload .field{margin-bottom:8px}.upload small{color:#516579}.layer-actions{display:flex;gap:4px;margin:-10px 0 15px}.layer-actions button{flex:1;padding:5px;font-size:12px}#layers{padding:3px}#layers option{padding:4px}.stage{position:sticky;top:10px}#showCoverage:checked{accent-color:#287cbd}
+</style>
+
+<style>
+.waiting-template header,.waiting-template .workspace{display:none}
+#template-start:not([hidden]){position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:24px;background:#edf1f5}
+.template-card{background:white;border:1px solid var(--border);border-radius:12px;width:min(100%,480px);padding:30px}
+.template-card p{color:#546577;line-height:1.55}.template-card #template-status:empty{display:none}
+</style>
+</head>
+<body class="waiting-template">
+<section id="template-start" role="dialog" aria-labelledby="template-heading">
+  <div class="template-card">
+    <h1 id="template-heading">Открыть лекала</h1>
+    <p>Выбери файл шаблона с расширением <b>.canvas-template.json</b>.
+    При следующем запуске редактор откроет эти лекала автоматически.</p>
+    <button id="template-choose" class="primary">Открыть шаблон лекал…</button>
+    <button id="template-cancel" hidden>Вернуться к холсту</button>
+    <input id="template-file" type="file" accept=".json,application/json">
+    <p id="template-status" role="status"></p>
+  </div>
+</section>
+
+<header><div><h1>Раскладка принта</h1><span id="model-caption"></span></div><div class="actions"><button id="template-switch">Сменить лекала</button><button id="openProject">Открыть проект</button><button id="saveProject" class="primary">Сохранить проект</button></div></header>
+<div class="workspace">
+<aside>
+<h2>Графика на лекалах</h2>
+<div class="upload"><label class="field">Деталь для новой графики<select id="newAnchor"><option value="sleeve_right">Правый рукав</option><option value="sleeve_left">Левый рукав</option><option value="front">Полочка</option><option value="back">Спинка</option></select></label><button id="fileLoad" class="primary">Добавить растр…</button><small>PNG, JPEG, WebP · Вставка через Ctrl+V</small></div>
+<label class="field">Слои · верхний печатается поверх<select id="layers" size="4" aria-label="Слои графики"></select></label>
+<div class="layer-actions"><button id="raise" title="Переместить слой выше">Выше</button><button id="lower" title="Переместить слой ниже">Ниже</button><button id="removeLayer">Удалить</button></div>
+<label class="field">Деталь выбранного слоя<select id="anchor"><option value="sleeve_right">Правый рукав</option><option value="sleeve_left">Левый рукав</option><option value="front">Полочка</option><option value="back">Спинка</option></select></label>
+<label class="field"><span class="row"><span>Ширина растра</span><output id="widthValue"></output></span><input id="imageWidth" type="range" min="1" max="3000" step="1" aria-label="Ширина растра в миллиметрах"></label>
+<label class="field"><span class="row"><span>Поворот</span><output id="angleValue"></output></span><input id="angle" type="range" min="-180" max="180" step="1" aria-label="Поворот растра"></label>
+<div class="checks"><label><input id="showSeams" type="checkbox" checked>Связи швов</label><label><input id="showAllowance" type="checkbox" checked>Линия шва и припуск</label><label><input id="showCoverage" type="checkbox" checked>Зона переноса</label><label><input id="showCamera" type="checkbox">Контур камеры 4 мм</label></div>
+<div class="small-actions"><button id="demo">Пример растра</button><button id="resetImage">В центр детали</button></div>
+<p class="help">Выбери слой и двигай его рамку на детали. Угол меняет размер, круглая ручка поворачивает рисунок.</p>
+</aside>
+<main class="main"><div class="toolbar"><div class="group"><button id="rasterTool" class="tool" aria-pressed="true">Растр</button><button id="panTool" class="tool" aria-pressed="false">Холст</button></div><div class="group"><button id="undo" disabled>Отменить</button><button id="redo" disabled>Повторить</button><button id="focus">Рабочая зона</button><button id="fit">Все детали</button><button id="snapshot">Снимок</button></div></div>
+<div class="stage" id="stage" aria-label="Интерактивный холст лекал"><canvas id="background"></canvas><canvas id="texture"></canvas><canvas id="interaction" tabindex="0" aria-label="Перемещение растра: стрелки, Shift для шага 5 мм; колесо — масштаб холста"></canvas></div>
+<div class="status" aria-live="polite"><span id="message">Добавь графику или выбери слой.</span><span id="zoomValue"></span></div>
+<div class="notice">Рисунок продолжается на соседних деталях в подсвеченной зоне. «Снимок» сохраняет вид холста с направляющими.</div>
+</main></div>
+<input id="imageFile" type="file" multiple accept="image/png,image/jpeg,image/webp"><input id="projectFile" type="file" accept="application/json,.json">
+<script id="canvas-data" type="application/json"></script>
+<script>(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SeamCanvasMath = api;
+})(globalThis, function () {
+  'use strict';
+  const roles = ['sleeve_right', 'sleeve_left'];
+  function apply(t, p) { return [t[0][0]*p[0]+t[0][1]*p[1]+t[0][2], t[1][0]*p[0]+t[1][1]*p[1]+t[1][2]]; }
+  function imageUV(p, pose, aspect) {
+    const a=pose.rotation*Math.PI/180, c=Math.cos(a), s=Math.sin(a), x=p[0]-pose.center[0], y=p[1]-pose.center[1];
+    return [.5+(c*x+s*y)/pose.width, .5+(-s*x+c*y)/(pose.width/aspect)];
+  }
+  function imagePoint(uv, pose, aspect) {
+    const a=pose.rotation*Math.PI/180, c=Math.cos(a), s=Math.sin(a), x=(uv[0]-.5)*pose.width, y=(uv[1]-.5)*pose.width/aspect;
+    return [pose.center[0]+c*x-s*y, pose.center[1]+s*x+c*y];
+  }
+  function inBitmap(uv) { return Number.isFinite(uv[0])&&Number.isFinite(uv[1])&&uv[0]>=0&&uv[0]<=1&&uv[1]>=0&&uv[1]<=1; }
+  function screen(p, view) { return [p[0]*view.zoom+view.pan[0],p[1]*view.zoom+view.pan[1]]; }
+  function world(p, view) { return [(p[0]-view.pan[0])/view.zoom,(p[1]-view.pan[1])/view.zoom]; }
+  function zoomAt(view, point, factor) {
+    const z=Math.max(.12,Math.min(4,view.zoom*factor)), q=world(point,view);
+    return {zoom:z,pan:[point[0]-q[0]*z,point[1]-q[1]*z]};
+  }
+  function bounds(points) {
+    let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+    for (const p of points) { l=Math.min(l,p[0]);t=Math.min(t,p[1]);r=Math.max(r,p[0]);b=Math.max(b,p[1]); }
+    return [l,t,r,b];
+  }
+  function layout(model, anchor) {
+    const opposite=anchor==='sleeve_right'?'sleeve_left':'sleeve_right';
+    const left=anchor==='sleeve_right'?'back':'front',right=left==='front'?'back':'front';
+    const box=r=>model.pieces[r].bounds;
+    const width=r=>box(r)[2]-box(r)[0];
+    const placements={}, margin=26,gap=55;
+    let x=margin;
+    placements[left]=[x-box(left)[0],margin-box(left)[1]];
+    x+=width(left)+gap;
+    placements[anchor]=[x-box(anchor)[0],80-box(anchor)[1]];
+    placements[opposite]=[x-box(opposite)[0],410-box(opposite)[1]];
+    placements.neckband=[x-box('neckband')[0],730-box('neckband')[1]];
+    x+=Math.max(width(anchor),width('neckband'))+gap;
+    placements[right]=[x-box(right)[0],margin-box(right)[1]];
+    const all=[];
+    for (const [role,p] of Object.entries(placements)) {
+      const b=box(role);all.push([p[0]+b[0]-10,p[1]+b[1]-22],[p[0]+b[2]+10,p[1]+b[3]+30]);
+    }
+    return {placements,bounds:bounds(all)};
+  }
+  function fit(b,w,h) {
+    const pad=30,z=Math.min((w-2*pad)/(b[2]-b[0]),(h-2*pad)/(b[3]-b[1]));
+    return {zoom:z,pan:[w/2-z*(b[0]+b[2])/2,h/2-z*(b[1]+b[3])/2]};
+  }
+  function focusBounds(model,layout,anchor) {
+    const b=model.pieces[anchor].bounds,p=layout.placements[anchor];
+    return [p[0]+b[0]-210,p[1]+b[1]-55,p[0]+b[2]+210,p[1]+b[3]+175];
+  }
+  function defaultPose(piece) {
+    const b=piece.bounds;return {center:[(b[0]+b[2])/2,(b[1]+b[3])/2-20],width:(b[2]-b[0])*1.35,rotation:0};
+  }
+  function demoPose(model,anchor,aspect) {
+    const candidates=model.seams.filter(s=>s.anchor===anchor);
+    candidates.sort((a,b)=>a.source.reduce((x,p)=>x+p[0],0)/a.source.length-b.source.reduce((x,p)=>x+p[0],0)/b.source.length);
+    const s=candidates[0],p=s.source[Math.floor(s.source.length/2)],b=model.pieces[anchor].bounds;
+    const w=Math.max((b[2]-b[0])*1.35,(p[0]-b[0])/.2,(b[2]-p[0])/.8,(p[1]-b[1])*aspect/.14,(b[3]-p[1])*aspect/.86);
+    // The sample oval is deliberately centred on a real sewn edge: the first
+    // view demonstrates overflow instead of hiding the motif outside the map.
+    return {center:[p[0]+.30*w,p[1]+.36*w/aspect],width:w,rotation:0};
+  }
+  function clonePose(p) { return {center:p.center.slice(),width:p.width,rotation:p.rotation}; }
+  function validateProject(p,model) {
+    if (!p||p.schema!=='apparel-linked-raster-project/v1') throw Error('Это не проект связанного холста.');
+    if (p.model_sha256!==model.sha256) throw Error('Проект создан для другого набора лекал.');
+    if (!p.map_sha256||Object.keys(model.map_sha256).some(k=>p.map_sha256[k]!==model.map_sha256[k])) throw Error('Проект создан для другой версии связей швов.');
+    if (!roles.includes(p.anchor_role)) throw Error('Неизвестный рукав проекта.');
+    const q=p.pose;
+    if (!q||!Array.isArray(q.center)||q.center.length!==2||!q.center.every(Number.isFinite)||!Number.isFinite(q.width)||q.width<30||q.width>3000||!Number.isFinite(q.rotation)) throw Error('В проекте повреждено положение растра.');
+    if (!p.image||!/^data:image\/(png|jpeg|webp);base64,/.test(p.image.data_url)||p.image.data_url.length>45000000) throw Error('В проекте нет поддерживаемого растра.');
+    return {anchor:p.anchor_role,pose:clonePose(q),image:p.image};
+  }
+  function project(model,state) {
+    return {schema:'apparel-linked-raster-project/v1',model_id:model.id,size:model.size,model_sha256:model.sha256,map_sha256:{...model.map_sha256},
+      anchor_role:state.anchor,pose:clonePose(state.pose),image:{name:state.image.name,width_px:state.image.width,height_px:state.image.height,data_url:state.image.url},
+      units:'mm',source_to_output_transforms_2x3:Object.fromEntries(Object.entries(model.pieces).map(([k,v])=>[k,v.transform])),
+      scope:'Interactive one-raster direct-neighbour preview; original source geometry is unchanged; production export is separate.'};
+  }
+  return {apply,imageUV,imagePoint,inBitmap,screen,world,zoomAt,bounds,layout,fit,focusBounds,defaultPose,demoPose,clonePose,validateProject,project};
+});
+</script>
+<script>(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.SeamCanvasLayers = api;
+})(globalThis, function () {
+  'use strict';
+  const roles = ['sleeve_right', 'sleeve_left', 'front', 'back'];
+  const schema = 'apparel-linked-raster-project/v2';
+
+  function unpack(model, item) {
+    if (!item || !roles.includes(item.anchor_role) || !model.pieces[item.anchor_role]) {
+      throw Error('В проекте указана неизвестная деталь.');
+    }
+    const pose = item.pose;
+    if (!pose || !Array.isArray(pose.center) || pose.center.length !== 2 ||
+        !pose.center.every(Number.isFinite) || !Number.isFinite(pose.rotation) ||
+        !Number.isFinite(pose.width) || pose.width < 1 || pose.width > 3000) {
+      throw Error('Проверь положение и размер рисунка в проекте.');
+    }
+    const image = item.image;
+    if (!image || typeof image.data_url !== 'string' ||
+        !/^data:image\/(png|jpeg|webp);base64,/.test(image.data_url)) {
+      throw Error('В проекте отсутствует растровое изображение слоя.');
+    }
+    return {anchor: item.anchor_role, pose: {center: pose.center.slice(), width: pose.width,
+      rotation: pose.rotation}, image: {name: String(image.name || 'Рисунок'), data_url: image.data_url}};
+  }
+
+  function validateProject(doc, model) {
+    const legacy = doc && doc.schema === 'apparel-linked-raster-project/v1';
+    if (!doc || (!legacy && doc.schema !== schema)) throw Error('Неизвестный формат проекта.');
+    if (doc.model_sha256 !== model.sha256) throw Error('Этот проект сохранён с другими лекалами.');
+    const required = legacy ? roles.slice(0, 2) : roles;
+    if (!doc.map_sha256 || required.some(role => !model.map_sha256[role] ||
+        doc.map_sha256[role] !== model.map_sha256[role])) throw Error('Версия связей швов отличается.');
+    const entries = legacy ? [doc] : doc.layers;
+    if (!Array.isArray(entries)) throw Error('Повреждён список слоёв.');
+    const layers = entries.map(item => unpack(model, item));
+    const index = legacy ? 0 : doc.active_index;
+    if (layers.length && (!Number.isInteger(index) || index < 0 || index >= layers.length)) {
+      throw Error('В проекте указан неизвестный активный слой.');
+    }
+    return {layers, activeIndex: layers.length ? index : -1};
+  }
+
+  function project(model, layers, activeIndex) {
+    return {schema, model_id: model.id, model_sha256: model.sha256, size: model.size,
+      units: 'mm', map_sha256: {...model.map_sha256}, active_index: layers.length ? activeIndex : -1,
+      layers: layers.map(({anchor, pose, image}) => ({anchor_role: anchor,
+        pose: {center: pose.center.slice(), width: pose.width, rotation: pose.rotation},
+        image: {name: image.name, width_px: image.width, height_px: image.height, data_url: image.url}}))};
+  }
+  return {project, validateProject};
+});
+</script>
+<script>globalThis.startSeamCanvas = function (data) {
+  'use strict';
+  const M=globalThis.SeamCanvasMath;
+  const model=data.model, $=id=>document.getElementById(id);
+  const stage=$('stage'), bg=$('background'), surface=$('texture'), overlay=$('interaction');
+  const bctx=bg.getContext('2d'), ctx=overlay.getContext('2d');
+  const guides = document.createElement('canvas');
+  overlay.before(guides);
+  let guideKey = '';
+  const layersAPI = globalThis.SeamCanvasLayers;
+  const state = {
+    layers: [], activeIndex: -1, tool: 'raster', view: null,
+    w: 0, h: 0, dpr: 1, drag: null, history: [], historyIndex: -1,
+    meshCache: {}, paths: {}, maskTextures: {}, frame: 0,
+    get active() { return this.layers[this.activeIndex]; },
+    get anchor() { return this.active?.anchor || $('newAnchor').value; },
+    get image() { return this.active?.image; },
+    get pose() { return this.active?.pose || M.defaultPose(model.pieces[this.anchor]); },
+    set pose(pose) { if (this.active) this.active.pose = pose; }
+  };
+  const assets = new Set();
+  const gl=surface.getContext('webgl',{alpha:true,antialias:true,premultipliedAlpha:true,preserveDrawingBuffer:true});
+  function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
+  function shader(type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+  let program,uniform={},attrib={};
+  function initGL(){
+    if(!gl)throw Error('Для предпросмотра в окне CorelDRAW нужен WebGL. Проверь доступность графического ускорения в Microsoft Edge WebView2.');
+    const vs=shader(gl.VERTEX_SHADER,`attribute vec2 aPos;attribute vec2 aSource;attribute vec2 aNative;
+      uniform vec2 uCanvas,uPan,uLayout;uniform float uZoom;varying vec2 vSource,vNative;
+      void main(){vec2 p=(aPos+uLayout)*uZoom+uPan;gl_Position=vec4(p.x/uCanvas.x*2.0-1.0,1.0-p.y/uCanvas.y*2.0,0.0,1.0);vSource=aSource;vNative=aNative;}`);
+    const fs=shader(gl.FRAGMENT_SHADER,`precision highp float;uniform sampler2D uImage,uMask;
+      uniform vec2 uCenter,uSize,uRotation,uMaskOrigin,uMaskSize;varying vec2 vSource,vNative;
+      void main(){vec2 p=vSource-uCenter;vec2 q=vec2(uRotation.x*p.x+uRotation.y*p.y,-uRotation.y*p.x+uRotation.x*p.y)/uSize+0.5;
+        if(q.x<0.0||q.y<0.0||q.x>1.0||q.y>1.0)discard;
+        vec2 mq=(vNative-uMaskOrigin)/uMaskSize;if(mq.x<0.0||mq.y<0.0||mq.x>1.0||mq.y>1.0)discard;
+        float mask=texture2D(uMask,mq).a;if(mask<0.01)discard;vec4 c=texture2D(uImage,q);gl_FragColor=vec4(c.rgb,c.a*mask);}`);
+    program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+    for(const n of ['uCanvas','uPan','uLayout','uZoom','uImage','uMask','uCenter','uSize','uRotation','uMaskOrigin','uMaskSize'])uniform[n]=gl.getUniformLocation(program,n);
+    for(const n of ['aPos','aSource','aNative'])attrib[n]=gl.getAttribLocation(program,n);
+    gl.useProgram(program);gl.uniform1i(uniform.uImage,0);gl.uniform1i(uniform.uMask,1);
+    gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  }
+  function texture(element){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,element);return t;}
+  function makeMask(role){
+    const p=model.pieces[role],b=p.nativeBounds,pad=1,maxSide=Math.min(2048,gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const scale=Math.min(4,(maxSide-2)/Math.max(b[2]-b[0]+2*pad,b[3]-b[1]+2*pad));
+    const c=document.createElement('canvas');c.width=Math.ceil((b[2]-b[0]+2*pad)*scale);c.height=Math.ceil((b[3]-b[1]+2*pad)*scale);
+    const cctx=c.getContext('2d');cctx.setTransform(scale,0,0,scale,(-b[0]+pad)*scale,(-b[1]+pad)*scale);cctx.fillStyle='#fff';cctx.fill(new Path2D(p.nativeCut));
+    return {texture:texture(c),origin:[b[0]-pad,b[1]-pad],size:[c.width/scale,c.height/scale]};
+  }
+  function mesh(anchorRole,role,target,source,indices){
+    const p=model.pieces[role],anchor=model.pieces[anchorRole],verts=new Float32Array(target.length*6);
+    for(let i=0;i<target.length;i++){const out=M.apply(p.transform,target[i]),src=M.apply(anchor.transform,source[i]);verts.set([out[0],out[1],src[0],src[1],target[i][0],target[i][1]],i*6);}
+    const ind=indices.flat();if(ind.some(i=>i>65535))throw Error('Сетка предпросмотра слишком велика для этого режима.');
+    const vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,verts,gl.STATIC_DRAW);
+    const ibo=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibo);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(ind),gl.STATIC_DRAW);
+    return {role,vbo,ibo,count:ind.length};
+  }
+  function meshesFor(anchor) {
+    if (state.meshCache[anchor]) return state.meshCache[anchor];
+    const b = model.pieces[anchor].nativeBounds;
+    const quad = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+    const meshes = [mesh(anchor, anchor, quad, quad, [[0, 1, 2], [0, 2, 3]])];
+    for (const t of data.maps[anchor].transfers) {
+      meshes.push(mesh(anchor, t.target_role, t.target_xy_mm, t.source_virtual_xy_mm, t.triangles));
+    }
+    state.meshCache[anchor] = meshes;
+    return meshes;
+  }
+  function worldTransform(c){c.setTransform(state.dpr*state.view.zoom,0,0,state.dpr*state.view.zoom,state.dpr*state.view.pan[0],state.dpr*state.view.pan[1]);}
+  function local(c,role){const p=state.layout.placements[role];c.save();c.translate(p[0],p[1]);}
+  function drawBackground(){
+    bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,bg.width,bg.height);worldTransform(bctx);
+    for(const role of Object.keys(state.layout.placements)){local(bctx,role);bctx.fillStyle='#fff';bctx.fill(state.paths[role].cut);bctx.restore();}
+  }
+  function drawGL(){
+    if(!gl)return;gl.viewport(0,0,surface.width,surface.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(program);
+    gl.uniform2f(uniform.uCanvas,state.w,state.h);gl.uniform2fv(uniform.uPan,state.view.pan);gl.uniform1f(uniform.uZoom,state.view.zoom);
+    for (const layer of state.layers) drawLayer(layer);
+  }
+  function drawLayer(layer) {
+    gl.uniform2fv(uniform.uCenter,layer.pose.center);gl.uniform2f(uniform.uSize,layer.pose.width,layer.pose.width/layer.image.aspect);
+    const a=layer.pose.rotation*Math.PI/180;gl.uniform2f(uniform.uRotation,Math.cos(a),Math.sin(a));
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,layer.image.texture);
+    for(const m of meshesFor(layer.anchor)){
+      const mask=state.maskTextures[m.role];gl.uniform2fv(uniform.uLayout,state.layout.placements[m.role]);
+      gl.uniform2fv(uniform.uMaskOrigin,mask.origin);gl.uniform2fv(uniform.uMaskSize,mask.size);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mask.texture);
+      gl.bindBuffer(gl.ARRAY_BUFFER,m.vbo);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ibo);
+      for(const [name,offset] of [['aPos',0],['aSource',8],['aNative',16]]){gl.enableVertexAttribArray(attrib[name]);gl.vertexAttribPointer(attrib[name],2,gl.FLOAT,false,24,offset);}
+      gl.drawElements(gl.TRIANGLES,m.count,gl.UNSIGNED_SHORT,0);
+    }
+  }
+  function drawGuides(ctx){
+    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,guides.width,guides.height);worldTransform(ctx);
+    for(const role of Object.keys(state.layout.placements)){
+      const paths=state.paths[role];local(ctx,role);
+      if($('showCoverage').checked){
+        ctx.save();
+        ctx.clip(paths.cut);
+        ctx.fillStyle = 'rgba(25,112,212,.07)';
+        for (const transfer of data.maps[state.anchor].transfers) {
+          if (transfer.target_role !== role) continue;
+          if (!transfer.coveragePath) {
+            const vertices = transfer.target_xy_mm.map(p => M.apply(model.pieces[role].transform, p));
+            const path = new Path2D();
+            for (const [a,b,c] of transfer.triangles) {
+              path.moveTo(...vertices[a]); path.lineTo(...vertices[b]); path.lineTo(...vertices[c]); path.closePath();
+            }
+            transfer.coveragePath = path;
+          }
+          ctx.fill(transfer.coveragePath);
+        }
+        ctx.restore();
+      }
+      if($('showAllowance').checked){ctx.fillStyle='rgba(81,99,117,.10)';ctx.fill(paths.allowance,'evenodd');ctx.strokeStyle='#4b7599';ctx.lineWidth=1/state.view.zoom;ctx.setLineDash([4/state.view.zoom,3/state.view.zoom]);ctx.stroke(paths.stitch);ctx.setLineDash([]);}
+      if($('showCamera').checked&&paths.camera){ctx.fillStyle='#000';ctx.fill(paths.camera,'evenodd');}
+      ctx.strokeStyle=role===state.anchor?'#c97717':'#667889';ctx.lineWidth=(role===state.anchor?1.8:1)/state.view.zoom;ctx.stroke(paths.cut);
+      if($('showAllowance').checked){ctx.strokeStyle='#a54b78';ctx.lineWidth=1/state.view.zoom;ctx.beginPath();for(const n of model.pieces[role].notches){ctx.moveTo(...n[0]);ctx.lineTo(...n[1]);}ctx.stroke();}
+      ctx.restore();
+    }
+    if($('showSeams').checked){
+      for(const s of model.seams.filter(s=>s.anchor===state.anchor)){
+        for(const [role,points] of [[state.anchor,s.source],[s.target,s.targetPoints]]){local(ctx,role);ctx.strokeStyle=s.target==='front'?'#d17b1c':'#168e86';ctx.lineWidth=2/state.view.zoom;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();ctx.restore();}
+      }
+    }
+    // Labels and image handles use screen pixels, so they remain readable.
+    ctx.setTransform(state.dpr,0,0,state.dpr,0,0);ctx.font='13px Segoe UI,Arial';ctx.textAlign='left';ctx.textBaseline='top';
+    for(const [role,p] of Object.entries(state.layout.placements)){
+      const b=model.pieces[role].bounds,lo=M.screen([p[0]+b[0],p[1]+b[1]],state.view),hi=M.screen([p[0]+b[2],p[1]+b[3]],state.view);
+      if(hi[0]<0||hi[1]<0||lo[0]>state.w||lo[1]>state.h)continue;
+      const text=model.pieces[role].label+(role===state.anchor&&state.active?' · слой':''),tw=ctx.measureText(text).width;
+      const x=Math.max(8,Math.min(state.w-tw-8,lo[0])),y=hi[1]+28<state.h?hi[1]+9:Math.max(8,lo[1]-21);
+      ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillRect(x-4,y-2,tw+8,20);ctx.fillStyle=role===state.anchor?'#975b13':'#405466';ctx.fillText(text,x,y);
+    }
+  }
+  function drawOverlay(){
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,overlay.width,overlay.height);
+    ctx.setTransform(state.dpr,0,0,state.dpr,0,0);
+    if(state.image){
+      const corners=[[0,0],[1,0],[1,1],[0,1]].map(p=>imageScreen(p));
+      ctx.strokeStyle='#185fba';ctx.lineWidth=1.3;ctx.setLineDash([6,4]);ctx.beginPath();corners.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
+      for(const p of corners){ctx.fillStyle='#fff';ctx.fillRect(p[0]-4,p[1]-4,8,8);ctx.strokeRect(p[0]-4,p[1]-4,8,8);}
+      const top=imageScreen([.5,0]),rot=rotationHandle();ctx.beginPath();ctx.moveTo(...top);ctx.lineTo(...rot);ctx.stroke();ctx.beginPath();ctx.arc(rot[0],rot[1],6,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.stroke();
+    }
+  }
+  function imageScreen(uv){const p=M.imagePoint(uv,state.pose,state.image.aspect),o=state.layout.placements[state.anchor];return M.screen([p[0]+o[0],p[1]+o[1]],state.view);}
+  function rotationHandle(){const a=state.pose.rotation*Math.PI/180,p=imageScreen([.5,0]);return [p[0]+Math.sin(a)*28,p[1]-Math.cos(a)*28];}
+  function sync(){if(!state.pose)return;$('imageWidth').value=state.pose.width;$('widthValue').textContent=state.pose.width.toFixed(0)+' мм';$('angle').value=state.pose.rotation;$('angleValue').textContent=state.pose.rotation.toFixed(0)+'°';$('anchor').value=state.anchor;$('zoomValue').textContent=state.view?Math.round(state.view.zoom*100)+'% · колесо — масштаб':'';$('undo').disabled=state.historyIndex<=0;$('redo').disabled=state.historyIndex>=state.history.length-1;}
+  function render() {
+    state.frame = 0;
+    if (!state.view) return;
+    const guideOptions = ['showSeams','showCoverage','showCamera','showAllowance'].map(id => $(id).checked);
+    const key = JSON.stringify([state.anchor,Boolean(state.active),state.view,state.w,state.h,state.dpr,...guideOptions]);
+    if (guideKey !== key) {
+      drawBackground();
+      drawGuides(guides.getContext('2d'));
+      guideKey = key;
+    }
+    drawGL(); drawOverlay(); sync();
+  }
+  function request(){if(!state.frame)state.frame=requestAnimationFrame(render);}
+  function snapshotState() {
+    return {
+      layers: state.layers.map(layer => ({...layer, pose: M.clonePose(layer.pose)})),
+      activeIndex: state.activeIndex
+    };
+  }
+  function updateList() {
+    const list = $('layers');
+    list.replaceChildren();
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      const layer = state.layers[i];
+      const option = new Option(layer.image.name + ' · ' + model.pieces[layer.anchor].label, String(i));
+      list.add(option);
+    }
+    list.value = String(state.activeIndex);
+    for (const id of ['anchor','imageWidth','angle','resetImage','removeLayer']) $(id).disabled = !state.active;
+    $('raise').disabled = !state.active || state.activeIndex === state.layers.length-1;
+    $('lower').disabled = state.activeIndex <= 0;
+    sync();
+    request();
+  }
+  function releaseUnused() {
+    const used = new Set(state.layers.map(layer => layer.image));
+    for (const h of state.history) for (const layer of h.layers) used.add(layer.image);
+    for (const im of assets) if (!used.has(im)) { gl.deleteTexture(im.texture); assets.delete(im); }
+  }
+  function remember() {
+    state.history.splice(state.historyIndex + 1);
+    state.history.push(snapshotState());
+    if (state.history.length > 25) state.history.shift();
+    state.historyIndex = state.history.length - 1;
+    releaseUnused(); updateList();
+  }
+  function restore(index) {
+    const h = state.history[index];
+    if (!h) return;
+    state.historyIndex = index;
+    state.layers = h.layers.map(layer => ({...layer, pose: M.clonePose(layer.pose)}));
+    state.activeIndex = h.activeIndex;
+    updateList();
+  }
+  function fit(){state.view=M.fit(state.layout.bounds,state.w,state.h);request();}
+  function focus(){state.view=M.fit(M.focusBounds(model,state.layout,state.anchor),state.w,state.h);request();}
+  async function decodeImage(url,name){
+    if (!validURL(url)) throw Error('Выбери PNG, JPEG или WebP размером до 30 МБ.');
+    const im=new Image();im.src=url;await im.decode();if(im.naturalWidth*im.naturalHeight>32000000)throw Error('Для предпросмотра выбери растр до 32 мегапикселей.');
+    const image={url,name,width:im.naturalWidth,height:im.naturalHeight,aspect:im.naturalWidth/im.naturalHeight};
+    let upload=im;const max=Math.min(4096,gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    if(Math.max(im.naturalWidth,im.naturalHeight)>max){const c=document.createElement('canvas'),s=max/Math.max(im.naturalWidth,im.naturalHeight);c.width=Math.max(1,Math.round(im.naturalWidth*s));c.height=Math.max(1,Math.round(im.naturalHeight*s));c.getContext('2d').drawImage(im,0,0,c.width,c.height);upload=c;}
+    gl.activeTexture(gl.TEXTURE0);
+    image.texture = texture(upload);
+    return image;
+  }
+  function validURL(url) {
+    return typeof url === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(url) && url.length <= 45000000;
+  }
+  async function addImage(url,name,anchor,demo=false,widthMm) {
+    if (!Object.hasOwn(data.maps,anchor)) throw Error('Выбери полочку, спинку или рукав.');
+    const image = await decodeImage(url,name);
+    assets.add(image);
+    const pose = demo ? M.demoPose(model,anchor,image.aspect) : M.defaultPose(model.pieces[anchor]);
+    if (Number.isFinite(widthMm) && widthMm > 0) pose.width = Math.max(1, Math.min(3000, widthMm));
+    state.layers.push({anchor,pose,image});
+    state.activeIndex = state.layers.length - 1;
+    remember(); message('Добавлен слой «' + name + '». Всего слоёв: ' + state.layers.length + '.');
+  }
+  let importQueue = Promise.resolve();
+  function enqueue(action) {
+    const result = importQueue.then(action);
+    importQueue = result.catch(error => message(error.message,true));
+    return result;
+  }
+  function fileURL(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(Error('Не удалось прочитать файл.'));reader.readAsDataURL(file);});}
+  function loadDemo() { return enqueue(() => addImage(data.demo,'Урал','sleeve_right',true)); }
+  function download(blob,name){const a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
+  function eventPoint(e){const r=overlay.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
+  function anchorPoint(p){const q=M.world(p,state.view),o=state.layout.placements[state.anchor];return [q[0]-o[0],q[1]-o[1]];}
+  function distance(a,b){return Math.hypot(a[0]-b[0],a[1]-b[1]);}
+  function onDown(e){
+    if(e.button!==0&&e.button!==1)return;e.preventDefault();overlay.focus();const p=eventPoint(e),q=anchorPoint(p),center=state.pose.center.slice();let kind='pan';
+    if(state.tool==='raster'&&e.button===0&&!e.altKey&&state.image){
+      if(distance(p,rotationHandle())<17)kind='rotate';
+      else if([[0,0],[1,0],[1,1],[0,1]].some(uv=>distance(p,imageScreen(uv))<15))kind='scale';
+      else if(M.inBitmap(M.imageUV(q,state.pose,state.image.aspect)))kind='move';
+    }
+    state.drag={kind,start:p,q,center,pose:M.clonePose(state.pose),pan:state.view.pan.slice(),angle:Math.atan2(q[1]-center[1],q[0]-center[0]),radius:Math.max(1,distance(q,center))};
+    overlay.setPointerCapture(e.pointerId);overlay.classList.add('dragging');
+  }
+  function onMove(e){
+    if(!state.drag)return;const d=state.drag,p=eventPoint(e),q=anchorPoint(p);
+    if(d.kind==='pan')state.view.pan=[d.pan[0]+p[0]-d.start[0],d.pan[1]+p[1]-d.start[1]];
+    if(d.kind==='move')state.pose.center=[d.center[0]+q[0]-d.q[0],d.center[1]+q[1]-d.q[1]];
+    if(d.kind==='scale')state.pose.width=Math.max(1,Math.min(3000,d.pose.width*distance(q,d.center)/d.radius));
+    if(d.kind==='rotate'){let a=d.pose.rotation+(Math.atan2(q[1]-d.center[1],q[0]-d.center[0])-d.angle)*180/Math.PI;a=((a+180)%360+360)%360-180;state.pose.rotation=e.shiftKey?Math.round(a/15)*15:a;}
+    request();
+  }
+  function onUp(e){if(!state.drag)return;if(state.drag.kind!=='pan')remember();state.drag=null;overlay.classList.remove('dragging');if(overlay.hasPointerCapture(e.pointerId))overlay.releasePointerCapture(e.pointerId);request();}
+  function resize(){
+    const oldW=state.w,oldH=state.h;state.w=stage.clientWidth;state.h=stage.clientHeight;state.dpr=Math.min(2,window.devicePixelRatio||1);
+    guideKey = '';
+    for(const c of [bg,surface,guides,overlay]){c.width=Math.round(state.w*state.dpr);c.height=Math.round(state.h*state.dpr);}
+    if(!state.view)state.view=M.fit(state.layout.bounds,state.w,state.h);
+    else if(oldW&&oldH){const center=M.world([oldW/2,oldH/2],state.view);state.view.pan=[state.w/2-center[0]*state.view.zoom,state.h/2-center[1]*state.view.zoom];}
+    request();
+  }
+  try{
+    initGL();for(const [role,p] of Object.entries(model.pieces)){state.paths[role]={cut:new Path2D(p.cut),stitch:new Path2D(p.stitch),allowance:new Path2D(p.cut+' '+p.stitch),camera:p.camera?new Path2D(p.camera):null};state.maskTextures[role]=makeMask(role);}
+    state.layout = M.layout(model,'sleeve_right');
+    new ResizeObserver(resize).observe(stage);
+    resize();
+    remember();
+    function importFiles(files, role) {
+      return enqueue(async () => {
+        for (const file of files) {
+          if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw Error('Поддерживаются PNG, JPEG и WebP.');
+          if (file.size > 30000000) throw Error('Выбери файл размером до 30 МБ.');
+          await addImage(await fileURL(file), file.name || 'Вставленная графика', role);
+        }
+      });
+    }
+    $('fileLoad').onclick = () => $('imageFile').click();
+    $('imageFile').onchange = e => {
+      importFiles(Array.from(e.target.files), $('newAnchor').value);
+      e.target.value = '';
+    };
+    document.addEventListener('paste', e => {
+      const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+      if (files.length) { e.preventDefault(); importFiles(files,$('newAnchor').value); }
+    });
+    stage.addEventListener('dragover', e => e.preventDefault());
+    stage.addEventListener('drop', e => {
+      e.preventDefault();
+      const p = M.world(eventPoint(e),state.view);
+      let role = $('newAnchor').value;
+      ctx.save();
+      ctx.setTransform(1,0,0,1,0,0);
+      for (const candidate of Object.keys(data.maps)) {
+        const offset = state.layout.placements[candidate];
+        if (ctx.isPointInPath(state.paths[candidate].cut,p[0]-offset[0],p[1]-offset[1])) role=candidate;
+      }
+      ctx.restore();
+      $('newAnchor').value = role;
+      importFiles(Array.from(e.dataTransfer.files),role);
+    });
+    window.SeamCanvasImport = (url,name,role=$('newAnchor').value,widthMm) =>
+      enqueue(() => addImage(url,name || 'Графика из CorelDRAW',role,false,widthMm));
+    $('openProject').onclick = () => $('projectFile').click();
+    $('projectFile').onchange = e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      enqueue(async () => {
+        const project = layersAPI.validateProject(JSON.parse(await file.text()),model);
+        const layers = [];
+        try {
+          for (const layer of project.layers) {
+            const image = await decodeImage(layer.image.data_url,layer.image.name);
+            layers.push({anchor:layer.anchor,pose:layer.pose,image});
+          }
+        } catch (error) {
+          layers.forEach(layer => gl.deleteTexture(layer.image.texture));
+          throw error;
+        }
+        state.layers = layers;
+        state.activeIndex = project.activeIndex;
+        layers.forEach(layer => assets.add(layer.image));
+        state.history = []; state.historyIndex = -1;
+        remember(); fit(); message('Проект открыт.');
+      });
+    };
+    $('saveProject').onclick = () => {
+      try {
+        const json = JSON.stringify(layersAPI.project(model,state.layers,state.activeIndex));
+        download(new Blob([json],{type:'application/json'}),'FM1-M-layers.json');
+        message('Сохранение проекта с исходными изображениями.');
+      } catch (error) { message(error.message,true); }
+    };
+    $('layers').onchange = e => {
+      state.activeIndex=Number(e.target.value);
+      updateList();
+    };
+    $('anchor').onchange = e => {
+      if (!state.active) return;
+      state.active.anchor = e.target.value;
+      state.pose = M.defaultPose(model.pieces[state.anchor]);
+      remember();
+    };
+    $('newAnchor').onchange = request;
+    $('removeLayer').onclick = () => {
+      if (!state.active) return;
+      state.layers.splice(state.activeIndex,1);
+      state.activeIndex=Math.min(state.activeIndex,state.layers.length-1);
+      remember();
+    };
+    function reorder(step) {
+      const to = state.activeIndex + step;
+      if (!state.active || !state.layers[to]) return;
+      const from = state.activeIndex;
+      [state.layers[to],state.layers[from]] = [state.layers[from],state.layers[to]];
+      state.activeIndex = to;
+      remember();
+    }
+    $('raise').onclick = () => reorder(1);
+    $('lower').onclick = () => reorder(-1);
+    for(const id of ['showSeams','showAllowance','showCoverage','showCamera'])$(id).onchange=request;
+    $('imageWidth').oninput=e=>{state.pose.width=Number(e.target.value);request();};$('imageWidth').onchange=remember;
+    $('angle').oninput=e=>{state.pose.rotation=Number(e.target.value);request();};$('angle').onchange=remember;
+    $('resetImage').onclick=()=>{state.pose=M.defaultPose(model.pieces[state.anchor]);remember();request();};
+    $('demo').onclick=()=>loadDemo().catch(e=>message(e.message,true));
+    $('undo').onclick=()=>restore(state.historyIndex-1);$('redo').onclick=()=>restore(state.historyIndex+1);$('fit').onclick=fit;$('focus').onclick=focus;
+    function tool(name){state.tool=name;$('rasterTool').setAttribute('aria-pressed',String(name==='raster'));$('panTool').setAttribute('aria-pressed',String(name==='pan'));}
+    $('rasterTool').onclick=()=>tool('raster');$('panTool').onclick=()=>tool('pan');
+    overlay.addEventListener('pointerdown',onDown);overlay.addEventListener('pointermove',onMove);overlay.addEventListener('pointerup',onUp);overlay.addEventListener('pointercancel',onUp);
+    overlay.addEventListener('wheel',e=>{e.preventDefault();if(!state.drag){state.view=M.zoomAt(state.view,eventPoint(e),Math.exp(-e.deltaY*.0012));request();}},{passive:false});
+    overlay.addEventListener('keydown',e=>{const step=e.shiftKey?5:1;if(state.active&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();state.pose.center[0]+=(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0);state.pose.center[1]+=(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0);remember();request();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();restore(state.historyIndex+(e.shiftKey?1:-1));}});
+    $('snapshot').onclick=()=>{render();const c=document.createElement('canvas');c.width=bg.width;c.height=bg.height;const cc=c.getContext('2d');cc.fillStyle='#e8ecf1';cc.fillRect(0,0,c.width,c.height);for(const canvas of [bg,surface,guides,overlay])cc.drawImage(canvas,0,0);c.toBlob(blob=>download(blob,'FM1-M-canvas-preview.png'),'image/png');};
+    loadDemo().catch(e=>message(e.message,true));
+  }catch(error){message(error.message,true);$('saveProject').disabled=true;$('fileLoad').disabled=true;}
+};
+{
+  const bundled = document.getElementById('canvas-data').textContent.trim();
+  if (bundled) globalThis.startSeamCanvas(JSON.parse(bundled));
+}
+</script>
+<script>(function () {
+  'use strict';
+  const prompt = document.getElementById('template-start');
+  const choose = document.getElementById('template-choose');
+  const file = document.getElementById('template-file');
+  const status = document.getElementById('template-status');
+  const roles = ['sleeve_right', 'sleeve_left', 'front', 'back'];
+  let epoch = 0;
+  let running = false;
+  const pending = [];
+  function waitForTemplate(...args) {
+    status.textContent = 'Графика получена из CorelDRAW. Выбери шаблон, чтобы добавить её на холст.';
+    return new Promise((resolve,reject) => pending.push({args,resolve,reject}));
+  }
+  window.SeamCanvasImport = waitForTemplate;
+
+  function cache(action, text) {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open('apparel-local-patterns', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('templates');
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(Error('Хранилище занято другим окном.'));
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction('templates', action === 'read' ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('templates');
+        const item = action === 'read' ? store.get('selected') : store.put(text, 'selected');
+        tx.oncomplete = () => { db.close(); resolve(item.result); };
+        tx.onabort = () => { db.close(); reject(tx.error || Error('Хранилище недоступно.')); };
+      };
+    });
+  }
+
+  function parse(text) {
+    const doc = JSON.parse(text);
+    if (doc?.schema !== 'corel-seam-canvas-template/v1') throw Error('Выбери файл с расширением .canvas-template.json.');
+    const {model, maps, demo} = doc.payload || {};
+    if (!model?.pieces || !maps || !Array.isArray(model.seams) || typeof demo !== 'string' ||
+        !demo.startsWith('data:image/png;base64,') || model.units !== 'mm') {
+      throw Error('В шаблоне отсутствуют лекала, связи или изображение для примера.');
+    }
+    const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+    for (const role of [...roles,'neckband']) {
+      const p = model.pieces[role];
+      if (!p || ![p.cut,p.stitch,p.nativeCut].every(v => typeof v === 'string' && v.length) ||
+          ![p.bounds,p.nativeBounds].every(v => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite)) ||
+          !Array.isArray(p.transform) || p.transform.length !== 2 ||
+          !p.transform.every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) ||
+          !Array.isArray(p.notches) || !p.notches.every(v => Array.isArray(v) && v.length === 2 && v.every(point))) {
+        throw Error('Повреждён контур детали в шаблоне.');
+      }
+    }
+    for (const role of roles) {
+      const map = maps[role];
+      if (!map?.sha256 || model.map_sha256?.[role] !== map.sha256 || !Array.isArray(map.transfers)) throw Error('Неверные связи деталей.');
+      for (const t of map.transfers) {
+        const vertices = t.target_xy_mm;
+        if (t.source_role !== role || !roles.includes(t.target_role) || !Array.isArray(vertices) ||
+            vertices.length > 65536 || !vertices.every(point) || !Array.isArray(t.source_virtual_xy_mm) ||
+            vertices.length !== t.source_virtual_xy_mm.length || !t.source_virtual_xy_mm.every(point) ||
+            !Array.isArray(t.triangles) || !t.triangles.every(f => Array.isArray(f) && f.length === 3 &&
+              f.every(i => Number.isInteger(i) && i >= 0 && i < vertices.length))) throw Error('Повреждена карта переноса по шву.');
+      }
+    }
+    return doc.payload;
+  }
+
+  function start(payload) {
+    document.body.classList.remove('waiting-template');
+    prompt.hidden = true;
+    document.getElementById('model-caption').textContent = payload.model.id + ' · размер ' + payload.model.size;
+    window.startSeamCanvas(payload);
+    running = true;
+    for (const item of pending.splice(0)) {
+      if (window.SeamCanvasImport === waitForTemplate) item.reject(Error('Не удалось запустить предпросмотр.'));
+      else window.SeamCanvasImport(...item.args).then(item.resolve,item.reject);
+    }
+  }
+
+  choose.onclick = () => file.click();
+  file.onchange = async () => {
+    const selected = file.files[0];
+    file.value = '';
+    if (!selected) return;
+    epoch++;
+    choose.disabled = true;
+    try {
+      status.textContent = 'Загрузка лекал…';
+      const text = await selected.text();
+      const payload = parse(text);
+      let saved = true;
+      try { await cache('write', text); } catch { saved = false; }
+      if (running) {
+        if (!saved) throw Error('Не удалось сохранить новый шаблон. Открой его в новом окне.');
+        location.reload();
+      } else {
+        start(payload);
+        if (!saved) document.getElementById('template-switch').textContent = 'Шаблон открыт на один сеанс';
+      }
+    } catch (e) {
+      status.textContent = e.message;
+    } finally { choose.disabled = false; }
+  };
+  document.getElementById('template-switch').onclick = () => {
+    if (!confirm('При смене шаблона холст начнётся заново. Сохрани текущий проект перед продолжением. Выбрать шаблон?')) return;
+    prompt.hidden = false;
+    status.textContent = '';
+    document.getElementById('template-cancel').hidden = false;
+    choose.focus();
+  };
+  document.getElementById('template-cancel').onclick = () => { prompt.hidden = true; };
+  (async () => {
+    try {
+      const text = await cache('read');
+      if (epoch || running || !text) return;
+      start(parse(text));
+    } catch {
+      if (!epoch && !running) status.textContent = 'Для начала работы выбери локальный шаблон лекал.';
+    }
+  })();
+})();
+</script>
+</body></html>

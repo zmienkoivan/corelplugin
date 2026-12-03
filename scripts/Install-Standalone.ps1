@@ -152,6 +152,9 @@ function Assert-VectorToolClosed {
 }
 
 $addonSource = Join-Path $PSScriptRoot "VanyaToolsNative"
+. (Join-Path $PSScriptRoot 'CanvasPackage.ps1')
+$canvasSource = Join-Path $PSScriptRoot 'VanyaApparelCanvas'
+Assert-PublicCanvasPayload $canvasSource
 $requiredFiles = @("VanyaTools.Native.dll", "VanyaTools.CutPalette.xml", "VanyaTools.PrintPalette.xml", "config.xml", "AppUI.xslt", "UserUI.xslt", "Coreldrw.addon", "FilmPdf", "VectorApparelTool")
 if (-not (Test-Path -LiteralPath $addonSource -PathType Container)) {
     Write-Host "Ошибка: рядом с установщиком не найдена папка VanyaToolsNative." -ForegroundColor Red
@@ -281,6 +284,12 @@ exit 1
     }
     # Check again after any UAC relaunch, immediately before copying add-on files.
     Assert-VectorToolClosed -InstallDirectory $installPath
+    $canvasTarget = Join-Path $CorelAddonsPath 'VanyaApparelCanvas'
+    $canvasExe = Join-Path $canvasTarget 'window\ApparelCanvas.exe'
+    foreach ($process in @(Get-Process -Name ApparelCanvas -ErrorAction SilentlyContinue)) {
+        if ($process.Path -ieq $canvasExe) { throw 'Закройте окно «Холст лекал» и повторите установку.' }
+    }
+    Copy-PublicCanvasPayload -Source $canvasSource -Target $canvasTarget
     foreach ($file in $requiredFiles) {
         $sourceItem = Join-Path $addonSource $file
         if (Test-Path -LiteralPath $sourceItem -PathType Container) {
