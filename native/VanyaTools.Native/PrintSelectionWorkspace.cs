@@ -5,9 +5,9 @@ using System.Globalization;
 namespace VanyaTools.Native
 {
     // A focused child can have valid selection bounds while Corel's PDF
-    // selection publisher sees no printable objects. Native clipboard transfer
-    // materializes that exact selection on an ordinary layer of a fresh CDR.
-    // CopyToLayer cannot transfer objects between documents.
+    // selection publisher sees no printable objects. CreateDocumentFrom builds
+    // an owned native document from that exact range, without Copy/Paste or the
+    // shared Windows clipboard (which may be locked by svchost/clipboard sync).
     internal sealed class PrintSelectionWorkspace : IDisposable
     {
         private readonly object _source, _sourcePage, _selection;
@@ -51,24 +51,17 @@ namespace VanyaTools.Native
                     "; transparent safety margin=" + safetyMarginMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm.");
                 Log.Info("Print selection source preparation: elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
-                // Copy before switching documents: this is the real native range,
-                // including children of the current Focus group, not its parent.
-                CorelClipboardTransfer.Copy((dynamic)printRange, "выделение для печати");
-                dynamic output = app.CreateDocument(); workspace._document = (object)output;
-                WorkTimeRuntime.IgnoreTemporaryDocument((object)output);
-                output.Unit = CorelConstants.CdrMillimeter;
-                output.AssignColorContext(((dynamic)source).ColorContext);
-                dynamic targetPage = output.ActivePage, layer = output.ActiveLayer;
-                workspace.Page = (object)targetPage;
-                if (Convert.ToInt32(layer.Shapes.Count) > 0) layer.Shapes.All().Delete();
-                CorelClipboardTransfer.WaitAvailable("выделение для печати");
-                dynamic copied = layer.PasteEx(app.CreateStructPasteOptions());
-                if (copied == null || Convert.ToInt32(copied.Count) == 0)
-                    throw new InvalidOperationException("Corel не перенёс объекты выделения во временный документ. PDF не отправлен.");
+                // This is the real native range, including focused children,
+                // not its enclosing group or the current page. Request an SDK
+                // temporary document; do not activate or select objects in it.
+                var native = PrintNativeCopy.Create(source, printRange);
+                workspace._document = native.Document;
+                dynamic targetPage = native.Page, copied = native.Shapes;
+                workspace.Page = native.Page;
                 PrintExportBounds pasted = ReadBounds((object)copied);
                 PrintExportBounds.RequireSameSize(workspace.Bounds.Width, workspace.Bounds.Height,
                     pasted.Width, pasted.Height, "После переноса выделения");
-                Log.Info("Print selection native clipboard transfer: elapsed_ms=" + phase.ElapsedMilliseconds);
+                Log.Info("Print selection native range copy: clipboard=false, temporary=true, elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
                 targetPage.SetSize(workspace.PageWidthMm, workspace.PageHeightMm);
                 // Resizing a Corel page can move its origin and its objects.
@@ -92,7 +85,8 @@ namespace VanyaTools.Native
                     throw PlacementError(expected, placed, "Не удалось совместить выделение с границами временной страницы");
                 PrintExportBounds.RequireInsidePage(placed, pageLeft, pageBottom,
                     workspace.PageWidthMm, workspace.PageHeightMm, safetyMarginMm);
-                copied.CreateSelection();
+                // PublishRange=current page does not need a UI selection in
+                // the owned temporary document. Keep the user's view active.
                 Log.Info("Print selection transferred: objects=" + Convert.ToInt32(copied.Count) + ", " +
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +

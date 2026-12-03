@@ -97,9 +97,6 @@ namespace VanyaTools.Native
                 }
                 string title = SafeName(Path.GetFileNameWithoutExtension(Convert.ToString(source.FileName)));
                 source.Activate();
-                output = app.CreateDocument();
-                output.Unit = CorelConstants.CdrMillimeter;
-                output.AssignColorContext(source.ColorContext);
                 app.Optimization = true;
                 for (int i = 0; i < targets.Count; i++)
                 {
@@ -108,15 +105,9 @@ namespace VanyaTools.Native
                     using (var prepared = PrintTextSnapshot.Prepare((object)app, (object)source, range))
                     {
                         range = prepared.Range;
-                        CorelClipboardTransfer.Copy((dynamic)range, "фотовывод");
-                        output.Activate();
-                        dynamic page = output.ActivePage, layer = output.ActiveLayer;
-                        if (Convert.ToInt32(layer.Shapes.Count) > 0) layer.Shapes.All().Delete();
-                        CorelClipboardTransfer.WaitAvailable("фотовывод");
-                        // Paste() returns one Shape (possibly a group), not a ShapeRange.
-                        // PasteEx returns a range for both single and multi-object input.
-                        dynamic copied = layer.PasteEx(app.CreateStructPasteOptions());
-                        if (copied == null || Convert.ToInt32(copied.Count) == 0) throw new InvalidOperationException("Не удалось перенести фотовывод во временный документ.");
+                        var native = PrintNativeCopy.Create((object)source, range);
+                        output = native.Document;
+                        dynamic page = native.Page, layer = output.ActiveLayer, copied = native.Shapes;
                         double extra = options.ExportBands ? gaps[i] + options.BandWidth : 0;
                         double width = bounds[i].Width + 2 * extra, height = bounds[i].Height;
                         page.SetSize(width, height);
@@ -125,18 +116,16 @@ namespace VanyaTools.Native
                             Convert.ToDouble(page.SizeWidth).ToString("R", CultureInfo.InvariantCulture) + "x" +
                             Convert.ToDouble(page.SizeHeight).ToString("R", CultureInfo.InvariantCulture) + " mm.");
                         double pageLeft = Convert.ToDouble(page.LeftX), pageBottom = Convert.ToDouble(page.BottomY);
-                        // Clipboard placement can use a different origin. Move by
+                        // The native copy can have a different origin. Move by
                         // the actual copied bbox while retaining the reserved caption bottom.
                         FilmBounds originalRaw = FilmOutputService.Measure((object)source, range),
                             copiedRaw = FilmOutputService.Measure((object)output, (object)copied);
                         copied.Move(pageLeft + extra - bounds[i].Left + originalRaw.Left - copiedRaw.Left,
                             pageBottom - bounds[i].Bottom + originalRaw.Bottom - copiedRaw.Bottom);
-                        dynamic all = app.CreateShapeRange(); foreach (dynamic s in copied) all.Add(s);
                         var printBounds = new FilmBounds { Left = pageLeft + extra, Bottom = pageBottom, Width = bounds[i].Width, Height = height };
-                        if (options.ExportBands) all.Add(FilmOutputService.CreateBands((object)layer, printBounds, gaps[i], options.BandWidth));
+                        if (options.ExportBands) FilmOutputService.CreateBands((object)layer, printBounds, gaps[i], options.BandWidth);
                         dynamic frame = layer.CreateRectangle2(pageLeft, pageBottom, width, height);
-                        frame.Fill.UniformColor.CMYKAssign(0, 0, 0, 0); frame.Outline.SetNoOutline(); frame.OrderToBack(); all.Add(frame);
-                        all.CreateSelection();
+                        frame.Fill.UniformColor.CMYKAssign(0, 0, 0, 0); frame.Outline.SetNoOutline(); frame.OrderToBack();
                         string pdf = Path.Combine(Path.GetTempPath(), "Vanya-film-" + jobId + "-" + i + ".pdf"); temporary.Add(pdf);
                         // Read/configure PDF settings after sizing this output page;
                         // a fresh document initially has the default A4 page size.
@@ -153,6 +142,9 @@ namespace VanyaTools.Native
                         }
                         rendered.Add(new RenderedFilm { Path = pdf, Width = width, Height = height,
                             Name = title + " - " + SafeName(targets[i].Caption.Text) });
+                        // Each colour gets an owned hidden native document; do
+                        // not retain prior sheets and their raster data in Corel.
+                        output.Dirty = false; output.Close(); output = null;
                     }
                 }
                 // Finish all COM work before yielding to the UI for PDF processing.

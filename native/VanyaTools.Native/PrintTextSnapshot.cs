@@ -8,7 +8,7 @@ namespace VanyaTools.Native
     { internal PrintTextCleanupException(Exception inner) : base("Не удалось удалить временные объекты подготовки печати. PDF не отправлен; проверьте исходный CDR перед сохранением.", inner) { } }
 
     // Resolve glyphs in the source document's font/style context BEFORE any
-    // clipboard transfer. Outlining after PasteEx would preserve a substituted
+    // native document transfer. Outlining after transfer could preserve a substituted
     // font too late. Originals are never converted, deleted, or moved.
     internal sealed class PrintTextSnapshot : IDisposable
     {
@@ -65,7 +65,7 @@ namespace VanyaTools.Native
             foreach (object root in Items((object)ready)) Inspect(root, checkedIds, 0, ref remaining);
             if (remaining) throw new InvalidOperationException("Часть текста не удалось перевести в кривые до переноса. PDF не отправлен.");
             Range = (object)ready;
-            Log.Info("Print text outlined in source context before clipboard transfer; source originals retained.");
+            Log.Info("Print text outlined in source context before native document transfer; source originals retained.");
         }
 
         private IEnumerable<object> ConvertShape(object value, HashSet<int> seen, int depth, bool root)

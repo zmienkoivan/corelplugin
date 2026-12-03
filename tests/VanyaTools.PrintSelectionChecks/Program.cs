@@ -40,24 +40,44 @@ internal static class Program
             var before=new[] {ink.Left,ink.Bottom,ink.Width,ink.Height};
             var workspace=PrintSelectionWorkspace.Create(app,app.Source,app.Source.ActivePage,range,margin);
             var copy=app.Output.ActiveLayer.Range;
+            Check(app.NativeRangeCopies==1&&app.LastNativeCopyWasTemporary,"Print transfer did not use a temporary native range copy");
+            Check(app.ClipboardReads==0&&app.ClipboardWrites==0,"Print export touched the locked Windows clipboard");
             Check(app.LastCreatedSnapshot.ReadsIncludeOutline&&copy.ReadsIncludeOutline,"Native bounds include outlines");
             Equal(copy.Width,100.18,"Ink width preserved 1:1");Equal(copy.Height,50.18,"Ink height preserved 1:1");
             Equal(workspace.PageWidthMm,100.18+margin*2,"PDF validation uses padded width");Equal(workspace.PageHeightMm,50.18+margin*2,"PDF validation uses padded height");
             Equal(copy.Left,app.Output.ActivePage.LeftX+margin,"Left guard after changed page origin");Equal(copy.Bottom,app.Output.ActivePage.BottomY+margin,"Bottom guard after changed page origin");
-            Check(copy.CreateSelectionCalls==1,"Transferred objects selected");Check(copy.BoundingBoxReads>=3,"Bounds reread after resizing and moving");
+            Check(copy.CreateSelectionCalls==0&&app.Output.Activations==0,"Temporary print copy changed the active UI selection");Check(copy.BoundingBoxReads>=3,"Bounds reread after resizing and moving");
             Check(new[] {ink.Left,ink.Bottom,ink.Width,ink.Height}.SequenceEqual(before),"Original never moved or scaled");
             Check(app.Output.ColorContext==app.Source.ColorContext,"Native color context copied");workspace.Dispose();
             Check(app.Output.Closed&&!app.Output.Dirty,"Owned workspace closed unsaved");
             Check(app.Source.Activations==1&&app.Source.ActivePage.Activations==1,"Source document and page restored");
             Check(app.LastCreatedSnapshot.CreateSelectionCalls==1,"Source selection snapshot restored");
         }
-        foreach(string failure in new[] {"PasteScale","ResizeScale","MoveShift","PageSize"})
+        foreach(string failure in new[] {"CloneScale","CloneExtra","CloneEmpty","ResizeScale","MoveShift","PageSize"})
         {
             var app=new FakePrintApp {Failure=failure};CorelClipboardTransfer.App=app;
             var range=new FakePrintRange(app,new[] {new FakePrintShape(-5,-9,30,40)});
             Reject(()=>PrintSelectionWorkspace.Create(app,app.Source,app.Source.ActivePage,range,2),"Invalid transfer accepted: "+failure);
             Check(app.Output.Closed&&app.Source.Activations==1,"Failure restores original: "+failure);
         }
+        foreach(string failure in new[]{"CloneNull","CloneSource","CloneFail"})
+        {
+            var app=new FakePrintApp {Failure=failure};CorelClipboardTransfer.App=app;
+            var original=new FakePrintShape(3,8,50,40);var range=new FakePrintRange(app,new[]{original});
+            Reject(()=>PrintSelectionWorkspace.Create(app,app.Source,app.Source.ActivePage,range,2),"Invalid native document accepted: "+failure);
+            Check(!app.Source.Closed&&!original.Deleted&&app.Source.Activations==1,"Native-copy failure touched the source document");
+            Check(app.ClipboardReads==0&&app.ClipboardWrites==0,"Failed transfer fell back to the clipboard");
+        }
+        var emptyApp=new FakePrintApp();
+        Reject(()=>PrintNativeCopy.Create(emptyApp.Source,new FakePrintRange(emptyApp)),"Empty range copied an implicit page");
+        Check(emptyApp.NativeRangeCopies==0&&emptyApp.Output==null,"Empty copy created a document before rejecting the job");
+        // The global selection is an enclosing/unrelated object in Focus mode.
+        // Only the explicit range passed to the SDK may enter the print copy.
+        var focusedApp=new FakePrintApp();CorelClipboardTransfer.App=focusedApp;
+        focusedApp.SelectedRange=new FakePrintRange(focusedApp,new[]{new FakePrintShape(-100,-100,900,900){Color="unselected"}});
+        var focused=new FakePrintShape(2,7,30,40){Color="focused-child"};
+        using(var workspace=PrintSelectionWorkspace.Create(focusedApp,focusedApp.Source,focusedApp.Source.ActivePage,new FakePrintRange(focusedApp,new[]{focused}),2))
+            Check(focusedApp.Output.ActiveLayer.Range.Items.Single().Color=="focused-child","Native copy used the global selection instead of the exact range");
     }
     private static void FontTransfer()
     {
@@ -82,7 +102,7 @@ internal static class Program
             Check(app.Source.Dirty==dirty&&text.Type==6&&!text.Deleted,"Source dirty/text state was not restored");
             Check(app.SelectedRange.Items.Single()==root,"Original selection not restored after text cleanup");
         }
-        foreach(string failure in new[]{"ConvertFail","ConvertIgnored","DuplicateShift","DuplicatePartial","PasteScale","CleanupFail"})
+        foreach(string failure in new[]{"ConvertFail","ConvertIgnored","DuplicateShift","DuplicatePartial","CloneScale","CleanupFail"})
         {
             var app=new FakePrintApp {Failure=failure};CorelClipboardTransfer.App=app;app.Source.Dirty=false;
             var text=new FakePrintShape(0,0,30,40){Type=6,Glyphs="original cached font"};var range=new FakePrintRange(app,new[]{text});
@@ -109,8 +129,14 @@ namespace VanyaTools.Native
     internal static class CorelClipboardTransfer
     {
         internal static FakePrintApp App;
-        internal static void Copy(object range,string label) {App.Clipboard=(FakePrintRange)range;}
-        internal static void WaitAvailable(string label) {}
+        internal static void Copy(object range,string label)
+        {
+            App.ClipboardWrites++;
+            if(label!="legacy")throw new InvalidOperationException("Clipboard held by svchost");
+            App.Clipboard=(FakePrintRange)range;
+        }
+        internal static void WaitAvailable(string label)
+        {App.ClipboardReads++;throw new InvalidOperationException("Clipboard held by svchost");}
     }
 }
 public sealed class FakePrintShape
@@ -151,6 +177,19 @@ public sealed class FakePrintRange:IEnumerable
     public FakePrintRange(FakePrintApp app,IEnumerable<FakePrintShape> items=null) {_app=app;Items=new List<FakePrintShape>(items??Enumerable.Empty<FakePrintShape>());foreach(var s in Items)Attach(s,app);}
     private static void Attach(FakePrintShape shape,FakePrintApp app){foreach(var s in shape.All().Concat(shape.Definition.SelectMany(s=>s.All())))s.App=app;}
     public int Count=>Items.Count;
+    public FakePrintDocument CreateDocumentFrom(bool temporary)
+    {
+        _app.NativeRangeCopies++;_app.LastNativeCopyWasTemporary=temporary;
+        if(_app.Failure=="CloneNull")return null;
+        if(_app.Failure=="CloneSource")return _app.Source;
+        if(_app.Failure=="CloneFail")throw new InvalidOperationException("Synthetic native copy failure");
+        var output=_app.CreateDocument();
+        output.ActiveLayer.Range=new FakePrintRange(_app,Items.Select(s=>s.Copy()));
+        if(_app.Failure=="CloneScale")output.ActiveLayer.Range.Items[0].Width+=1;
+        if(_app.Failure=="CloneExtra")output.ActiveLayer.Range.Items.Add(new FakePrintShape(0,0,10,10));
+        if(_app.Failure=="CloneEmpty")output.ActiveLayer.Range.Items.Clear();
+        return output;
+    }
     public double Left=>Items.Min(s=>s.Left);public double Bottom=>Items.Min(s=>s.Bottom);
     public double Width=>Items.Max(s=>s.Left+s.Width)-Left;public double Height=>Items.Max(s=>s.Bottom+s.Height)-Bottom;
     public void Add(object shape)=>Items.Add((FakePrintShape)shape);
@@ -177,6 +216,7 @@ public sealed class FakePrintPage
     private readonly FakePrintDocument _doc;public FakePrintPage(FakePrintDocument document) {_doc=document;}
     public double LeftX {get;private set;}=-41;public double BottomY {get;private set;}=-77;
     public double SizeWidth {get;private set;}=210;public double SizeHeight {get;private set;}=297;public int Activations;
+    public FakePrintRange Shapes=>_doc.ActiveLayer.Range;
     public void SetSize(double width,double height)
     {
         SizeWidth=width+(_doc.App.Failure=="PageSize"?1:0);SizeHeight=height;LeftX=17-width/2;BottomY=-31-height*.2;
@@ -197,6 +237,7 @@ public sealed class FakePrintApp
 {
     public string Failure;public readonly FakePrintDocument Source;public FakePrintDocument Output,Current;
     public int ConvertedInSource;public bool ConvertedInOutput;public FakePrintRange SelectedRange;
+    public int NativeRangeCopies,ClipboardReads,ClipboardWrites;public bool LastNativeCopyWasTemporary;
     public List<FakePrintShape> Temporary=new List<FakePrintShape>();
     public FakePrintRange Clipboard,LastCreatedSnapshot;public FakePrintApp() {Source=new FakePrintDocument(this);Current=Source;}
     public FakePrintRange CreateShapeRange() {LastCreatedSnapshot=new FakePrintRange(this);return LastCreatedSnapshot;}
