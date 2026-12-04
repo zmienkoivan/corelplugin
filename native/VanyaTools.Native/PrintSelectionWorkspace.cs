@@ -27,7 +27,8 @@ namespace VanyaTools.Native
         { _source = source; _sourcePage = page; _selection = selection; }
 
         internal static PrintSelectionWorkspace Create(object application, object source, object page, object selection,
-            double safetyMarginMm = 0, bool sortCutContours = false, bool preparePowerClipOutlines = false)
+            double safetyMarginMm = 0, bool sortCutContours = false, bool renderPowerClips = false, int renderDpi = 300,
+            PrintExportBounds pageFrame = null, object restoreSelection = null)
         {
             var phase = Stopwatch.StartNew();
             Log.Info("Print selection preparation started.");
@@ -36,7 +37,7 @@ namespace VanyaTools.Native
             foreach (dynamic shape in (dynamic)selection) snapshot.Add(shape);
             if (Convert.ToInt32(snapshot.Count) == 0)
                 throw new InvalidOperationException("Выделение для печати больше не содержит объектов. Выделите рисунок заново.");
-            var workspace = new PrintSelectionWorkspace(source, page, (object)snapshot);
+            var workspace = new PrintSelectionWorkspace(source, page, restoreSelection ?? (object)snapshot);
             try
             {
                 workspace._textSnapshot = PrintTextSnapshot.Prepare(application, source, (object)snapshot);
@@ -44,7 +45,8 @@ namespace VanyaTools.Native
                 // Curve ink bounds can legitimately be tighter than a text
                 // frame. Size/position the output from the prepared geometry.
                 workspace.Bounds = ReadBounds(printRange);
-                PrintExportBounds sheet = PrintExportBounds.PaddedPage(workspace.Bounds, safetyMarginMm);
+                PrintExportBounds sheet = pageFrame ?? PrintExportBounds.PaddedPage(workspace.Bounds, safetyMarginMm);
+                PrintExportBounds.RequirePage(sheet.Width, sheet.Height, "Страница печати");
                 workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
                 Log.Info("Print source ink bounds (including outlines): " + PrintExportBounds.Position(
                     workspace.Bounds.Left, workspace.Bounds.Bottom, workspace.Bounds.Width, workspace.Bounds.Height) +
@@ -73,7 +75,8 @@ namespace VanyaTools.Native
                 if (!PrintExportBounds.Finite(pageLeft) || !PrintExportBounds.Finite(pageBottom))
                     throw new InvalidOperationException("Corel вернул некорректные координаты временной страницы: " +
                         PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) + ". PDF не отправлен.");
-                double left = pageLeft + safetyMarginMm, bottom = pageBottom + safetyMarginMm;
+                double left = pageLeft + (pageFrame == null ? safetyMarginMm : workspace.Bounds.Left - pageFrame.Left);
+                double bottom = pageBottom + (pageFrame == null ? safetyMarginMm : workspace.Bounds.Bottom - pageFrame.Bottom);
                 var expected = new PrintExportBounds { Left = left, Bottom = bottom,
                     Width = workspace.Bounds.Width, Height = workspace.Bounds.Height };
                 RequirePlacementSize(expected, pasted, "После изменения размера временной страницы");
@@ -83,7 +86,7 @@ namespace VanyaTools.Native
                 if (Math.Abs(placed.Left - left) > PrintExportBounds.TransferToleranceMm ||
                     Math.Abs(placed.Bottom - bottom) > PrintExportBounds.TransferToleranceMm)
                     throw PlacementError(expected, placed, "Не удалось совместить выделение с границами временной страницы");
-                PrintExportBounds.RequireInsidePage(placed, pageLeft, pageBottom,
+                if (pageFrame == null) PrintExportBounds.RequireInsidePage(placed, pageLeft, pageBottom,
                     workspace.PageWidthMm, workspace.PageHeightMm, safetyMarginMm);
                 // PublishRange=current page does not need a UI selection in
                 // the owned temporary document. Keep the user's view active.
@@ -91,11 +94,26 @@ namespace VanyaTools.Native
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
-                if (preparePowerClipOutlines) PrintPowerClipOutlines.Prepare(application, (object)targetPage);
+                if (renderPowerClips) PrintPowerClipRender.Prepare((object)targetPage, renderDpi);
                 if (sortCutContours) workspace.SortedCutContours = UvCutContourOrder.Sort(application, (object)targetPage);
                 return workspace;
             }
             catch { workspace.Dispose(); throw; }
+        }
+
+        internal static PrintSelectionWorkspace CreatePage(object application, object source, object page, int dpi)
+        {
+            dynamic app = application, originalPage = page;
+            dynamic range = app.CreateShapeRange();
+            // Unlike Layers, Shapes also exposes the printable shared master
+            // objects in Corel's page stacking order.
+            foreach (dynamic shape in originalPage.Shapes)
+                if (Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) &&
+                    Convert.ToBoolean(shape.Layer.Printable)) range.Add(shape);
+            var frame = new PrintExportBounds { Left = Convert.ToDouble(originalPage.LeftX), Bottom = Convert.ToDouble(originalPage.BottomY),
+                Width = Convert.ToDouble(originalPage.SizeWidth), Height = Convert.ToDouble(originalPage.SizeHeight) };
+            return Create(application, source, page, (object)range, renderPowerClips: true, renderDpi: dpi,
+                pageFrame: frame, restoreSelection: (object)app.CreateShapeRange());
         }
 
         private static PrintExportBounds ReadBounds(object range)
@@ -135,7 +153,8 @@ namespace VanyaTools.Native
             try
             {
                 ((dynamic)_source).Activate(); ((dynamic)_sourcePage).Activate();
-                ((dynamic)_selection).CreateSelection();
+                if (Convert.ToInt32(((dynamic)_selection).Count) > 0) ((dynamic)_selection).CreateSelection();
+                else ((dynamic)_source).ClearSelection();
             }
             catch (Exception error)
             {

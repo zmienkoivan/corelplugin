@@ -13,7 +13,7 @@ internal static class Program
     { try {work();} catch(InvalidOperationException) {_checks++;return;} throw new Exception(message); }
     private static int Main()
     {
-        try { Geometry();NativeAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
+        try { Geometry();NativeAdapter();PageAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();PowerClipRenderChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
     private static void Geometry()
@@ -79,6 +79,23 @@ internal static class Program
         using(var workspace=PrintSelectionWorkspace.Create(focusedApp,focusedApp.Source,focusedApp.Source.ActivePage,new FakePrintRange(focusedApp,new[]{focused}),2))
             Check(focusedApp.Output.ActiveLayer.Range.Items.Single().Color=="focused-child","Native copy used the global selection instead of the exact range");
     }
+    private static void PageAdapter()
+    {
+        var app=new FakePrintApp();CorelClipboardTransfer.App=app;
+        var page=app.Source.ActivePage;
+        var ink=new FakePrintShape(page.LeftX-4,page.BottomY+18,100,60);
+        app.Source.ActiveLayer.Range=new FakePrintRange(app,new[]{ink});
+        page.Master=new FakePrintLayer(app){Range=new FakePrintRange(app,new[]{new FakePrintShape(page.LeftX+20,page.BottomY+20,10,10){Color="shared-master"}})};
+        app.SelectedRange=new FakePrintRange(app);
+        using(var workspace=PrintSelectionWorkspace.CreatePage(app,app.Source,page,150))
+        {
+            Equal(workspace.PageWidthMm,210,"Whole-page width preserved");Equal(workspace.PageHeightMm,297,"Whole-page height preserved");
+            Equal(app.Output.ActiveLayer.Range.Left,app.Output.ActivePage.LeftX-4,"Off-page left preserved for cropping");
+            Equal(app.Output.ActiveLayer.Range.Bottom,app.Output.ActivePage.BottomY+18,"Page-relative position preserved");
+            Check(app.Output.ActiveLayer.Range.Items.Any(s=>s.Color=="shared-master"),"Shared master artwork omitted from page copy");
+        }
+        Check(app.Source.SelectionClears==1&&app.SelectedRange.Count==0,"Empty original selection restored after page copy");
+    }
     private static void FontTransfer()
     {
         foreach(bool dirty in new[] {false,true}) foreach(string placement in new[]{"root","group","powerclip","symbol"})
@@ -124,7 +141,8 @@ internal static class Program
 }
 namespace VanyaTools.Native
 {
-    internal static class CorelConstants {internal const int CdrMillimeter=3,CdrCurveShape=3,CdrGroupShape=7,CdrTextShape=6;}
+    internal static class CorelConstants {internal const int CdrMillimeter=3,CdrCurveShape=3,CdrGroupShape=7,CdrTextShape=6,CdrBitmapShape=5,CdrBottomLeft=5;}
+    internal static class RasterCaptureMemory {internal static long LastPixels;public static void EnsureAvailable(long pixels){LastPixels=pixels;}}
     internal static class Log {internal static void Info(string text) {} internal static void Error(string text,Exception error) {}}
     internal static class CorelClipboardTransfer
     {
@@ -142,7 +160,7 @@ namespace VanyaTools.Native
 public sealed class FakePrintShape
 {
     private static int _next;public int StaticID {get;}=System.Threading.Interlocked.Increment(ref _next);
-    public FakePrintApp App;public int Type=3;public bool Deleted;public string Glyphs,Color;
+    public FakePrintApp App;public FakePrintLayer Layer;public int Type=3;public bool Deleted,Visible=true;public string Glyphs,Color;
     public List<FakePrintShape> Shapes=new List<FakePrintShape>(),Definition=new List<FakePrintShape>();
     public FakePrintClip PowerClip;public FakePrintSymbol Symbol=>new FakePrintSymbol(this);
     public double Left,Bottom,Width,Height;
@@ -205,6 +223,7 @@ public sealed class FakePrintRange:IEnumerable
 }
 public sealed class FakePrintLayer
 {
+    public bool Visible=true,Printable=true;
     private readonly FakePrintApp _app;public FakePrintRange Range;
     public FakePrintLayer(FakePrintApp app) {_app=app;Range=new FakePrintRange(app);}
     public FakePrintRange Shapes=>Range;
@@ -216,7 +235,14 @@ public sealed class FakePrintPage
     private readonly FakePrintDocument _doc;public FakePrintPage(FakePrintDocument document) {_doc=document;}
     public double LeftX {get;private set;}=-41;public double BottomY {get;private set;}=-77;
     public double SizeWidth {get;private set;}=210;public double SizeHeight {get;private set;}=297;public int Activations;
-    public FakePrintRange Shapes=>_doc.ActiveLayer.Range;
+    public FakePrintLayer Master;
+    public FakePrintRange Shapes {get{
+        foreach(var s in _doc.ActiveLayer.Range.Items)s.Layer=_doc.ActiveLayer;
+        if(Master==null)return _doc.ActiveLayer.Range;
+        foreach(var s in Master.Range.Items)s.Layer=Master;
+        return new FakePrintRange(_doc.App,_doc.ActiveLayer.Range.Items.Concat(Master.Range.Items));
+    }}
+    public IEnumerable<FakePrintLayer> Layers=>new[]{_doc.ActiveLayer};
     public void SetSize(double width,double height)
     {
         SizeWidth=width+(_doc.App.Failure=="PageSize"?1:0);SizeHeight=height;LeftX=17-width/2;BottomY=-31-height*.2;
@@ -227,11 +253,12 @@ public sealed class FakePrintPage
 }
 public sealed class FakePrintDocument
 {
-    public readonly FakePrintApp App;public int Unit,Activations,Groups;public string ColorContext="native-test-profile";
+    public readonly FakePrintApp App;public int Unit,Activations,Groups,SelectionClears;public string ColorContext="native-test-profile";
     public bool Dirty=true,Closed;public FakePrintPage ActivePage;public FakePrintLayer ActiveLayer;
     public FakePrintDocument(FakePrintApp app) {App=app;ActivePage=new FakePrintPage(this);ActiveLayer=new FakePrintLayer(app);}
     public void AssignColorContext(object value)=>ColorContext=(string)value;public void Activate(){Activations++;App.Current=this;}public void Close()=>Closed=true;
     public void BeginCommandGroup(string caption){Groups++;}public void EndCommandGroup(){Groups--;}
+    public void ClearSelection(){SelectionClears++;App.SelectedRange=new FakePrintRange(App);}
 }
 public sealed class FakePrintApp
 {

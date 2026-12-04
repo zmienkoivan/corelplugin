@@ -92,6 +92,7 @@ namespace VanyaTools.Native
             }
             if (sportPage && (!printPage || pageName.StartsWith("Резка спортформы · ", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Откройте страницу раскладки печати или допечатки после этапа 2.");
+            if (!selected && shapeCount == 0) shapeCount = Convert.ToInt32(page.Shapes.Count); // includes shared masters
             if (!selected && shapeCount == 0) throw new InvalidOperationException("Лист печати пуст.");
 
             int oldUnit = Convert.ToInt32(document.Unit);
@@ -100,7 +101,9 @@ namespace VanyaTools.Native
             object settings = null;
             // Selected objects are exported from an ordinary, explicitly sized
             // temporary page. PDF's selection mode is unreliable in Focus mode.
-            var values = Settings(dpi, false, selectionOnly);
+            bool sub = String.Equals(processName, "SUB", StringComparison.OrdinalIgnoreCase);
+            bool lossless = selectionOnly || sub;
+            var values = Settings(dpi, false, lossless);
             var previous = new List<KeyValuePair<string, object>>();
             int applied = 0;
             string temporary = null, staging = null;
@@ -116,7 +119,7 @@ namespace VanyaTools.Native
                     app.Optimization = true;
                     selectionWorkspace = PrintSelectionWorkspace.Create((object)app, (object)document, (object)page, (object)selection,
                         selectionMarginMm, sortCutContours,
-                        preparePowerClipOutlines: String.Equals(processName, "SUB", StringComparison.OrdinalIgnoreCase));
+                        renderPowerClips: sub, renderDpi: dpi);
                     publisher = selectionWorkspace.Document;
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;
@@ -129,6 +132,13 @@ namespace VanyaTools.Native
                 {
                     result.WidthMm = Convert.ToDouble(page.SizeWidth);
                     result.HeightMm = Convert.ToDouble(page.SizeHeight);
+                    if (sub && PrintPowerClipRender.HasClips((object)page))
+                    {
+                        app.Optimization = true;
+                        selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi);
+                        publisher = selectionWorkspace.Document;
+                        PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
+                    }
                 }
                 PrintExportBounds.RequirePage(result.WidthMm, result.HeightMm, selected ? "Выделение" : "Активная страница");
 
@@ -156,7 +166,7 @@ namespace VanyaTools.Native
                 string target = AvailablePath(folder, prefix);
                 temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Vanya-print-" + job + ".pdf");
                 staging = System.IO.Path.Combine(folder, ".Vanya-print-" + job + ".partial");
-                Log.Info("Print PDF export: selection=" + selected + ", lossless=" + selectionOnly + ", page=" + page.Index + ", " +
+                Log.Info("Print PDF export: selection=" + selected + ", lossless=" + lossless + ", page=" + page.Index + ", " +
                     result.WidthMm.ToString("0.###", CultureInfo.InvariantCulture) + "x" +
                     result.HeightMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm, " + dpi + " DPI, PDF.");
                 var publishTime = Stopwatch.StartNew();
