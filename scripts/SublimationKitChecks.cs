@@ -40,6 +40,7 @@ public sealed class SublimationKitChecks
         test.ImportPlacement(assembly);
         test.TerminalRejection(assembly);
         test.Preview(root);
+        test.EmptySetAnalysis();
         test.SingleAnalysis(2, "analysis.txt", "Analyze ONLY", Gpt);
         test.SingleAnalysis(3, "sleeve-focus-v2.txt", "LEFT_BOX", Claude);
         test.Standalone(assembly, 1, Gemini, "analysis.txt", "Analyze ONLY");
@@ -99,6 +100,49 @@ public sealed class SublimationKitChecks
         }
     }
 
+    private static void EmptySuccess(string path)
+    {
+        File.WriteAllText(path, "  \r\n\t", new System.Text.UTF8Encoding(true));
+        File.WriteAllText(path + ".submitted", "sent");
+        File.WriteAllText(path + ".prediction.json", "{\"id\":\"empty-text-fixture\",\"status\":\"succeeded\",\"output\":[\" \",\"\\n\"]}");
+    }
+
+    private void EmptySetAnalysis()
+    {
+        token = "offline-test-token";
+        int analyses = 0, images = 0;
+        var models = new List<string>();
+        object tab = Tab((model,key,input,output,ct) => {
+            if (Path.GetFileName(output) == "set-analysis.txt")
+            {
+                analyses++; models.Add(model);
+                if (analyses == 1) EmptySuccess(output);
+                else File.WriteAllText(output, Response(false, false));
+                return Task.FromResult(true);
+            }
+            images++;
+            throw new OperationCanceledException("Synthetic stop after set analysis");
+        });
+        ((ComboBox)Field(tab,"_part")).SelectedIndex = 0;
+        SelectAnalysis((ComboBox)Field(tab,"_analysisModel"), Gemini);
+        Text(tab,"_width").Text = "70"; Text(tab,"_height").Text = "50";
+        Text(tab,"_sleeveWidth").Text = "70"; Text(tab,"_sleeveHeight").Text = "50";
+        Invoke(tab,"Start");
+        Check(analyses == 1 && images == 0, "Empty set analysis started another paid stage.");
+        SelectAnalysis((ComboBox)Field(tab,"_analysisModel"), Gpt);
+        Invoke(tab,"Resume");
+        Check(analyses == 2 && models[1] == Gpt && images == 1, "Empty set prediction could not be retried with GPT: " + lastError);
+        string directory = (string)Field(tab,"_setDirectory");
+        string perPart = Path.Combine(directory,"front","analysis.txt");
+        File.WriteAllText(perPart,"  ");
+        Invoke(tab,"Resume");
+        Check(analyses == 2 && images == 2 && !String.IsNullOrWhiteSpace(File.ReadAllText(perPart)),
+            "A blank part description was not restored from the paid set analysis.");
+        // This fixture intentionally stops before generation. Keep it out of
+        // subsequent recovery scenarios that share the isolated test root.
+        File.WriteAllText(Path.Combine(directory, "completed.txt"), "Offline analysis fixture finished.");
+    }
+
     private void SingleAnalysis(int index, string filename, string promptMarker, string expectedModel)
     {
         token = "offline-test-token";
@@ -138,6 +182,13 @@ public sealed class SublimationKitChecks
         Invoke(tab, "Resume");
         Check(verified && requests == 3, "Resume changed provider for an already submitted analysis: " + lastError);
         CheckSavedModel(job, previous);
+        EmptySuccess(Path.Combine(directory, filename));
+        expectedModel = Gemini;
+        verified = false;
+        SelectAnalysis((ComboBox)Field(tab, "_analysisModel"), expectedModel);
+        Invoke(tab, "Resume");
+        Check(verified && requests == 4, "Blank completed kit analysis pinned the previous analyser or skipped retry.");
+        CheckSavedModel(job, expectedModel);
     }
 
     public static void CheckSavedModel(object job, string expectedModel)
@@ -183,6 +234,12 @@ public sealed class SublimationKitChecks
 
         string file = (string)job.GetType().GetProperty("MetadataPath").GetValue(job, null);
         string directory = Path.GetDirectoryName(file);
+        EmptySuccess(Path.Combine(directory, filename));
+        model = model == Gemini ? Gpt : Gemini;
+        SelectAnalysis((ComboBox)Field(reopened,"_analysisModel"),model);
+        Invoke(reopened,"Resume");
+        Check(verified == 3, "Standalone did not re-run the blank completed prediction with the chosen analyser: " + lastError);
+        CheckSavedModel(Field(reopened,"_job"), model);
         File.WriteAllText(Path.Combine(directory, "analysis.txt"), "Previously completed reference analysis");
         if (filename != "analysis.txt") File.Copy(fixture, Path.Combine(directory, "sleeve-reference.png"));
         bool reused = false;

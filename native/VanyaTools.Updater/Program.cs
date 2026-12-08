@@ -229,7 +229,11 @@ namespace VanyaTools.Updater
                 SavePrediction(statePath,result,serializer);recoveredSubmission=true;
             }
             string previousStatus = result == null ? "" : Convert.ToString(result["status"]);
-            if (!recoveredSubmission && (result == null || previousStatus == "failed" || previousStatus == "canceled"))
+            // Only a result that already existed when this invocation started can be retried.
+            // A newly received empty success must surface its error before another request.
+            bool retryText = !resumeOnly && !recoveredSubmission && textOutput && previousStatus == "succeeded" &&
+                (!result.TryGetValue("output", out object previousOutput) || !ReplicateTextOutput.TryRead(previousOutput, out _));
+            if (!recoveredSubmission && (result == null || previousStatus == "failed" || previousStatus == "canceled" || retryText))
             {
                 if(resumeOnly)throw new InvalidOperationException("Прежнее задание не найдено или завершилось ошибкой/отменой. Новая генерация не запускалась. Новый запрос требует отдельного подтверждения.");
                 if (File.Exists(cancelPath)) throw new OperationCanceledException("Операция отменена до отправки в Replicate.");
@@ -373,17 +377,8 @@ namespace VanyaTools.Updater
                 throw new InvalidOperationException("Модель завершилась со статусом " + status + ". " +
                     (result.ContainsKey("error") ? Convert.ToString(result["error"]) : ""));
 
+            if (textOutput) return ReadPredictionText(result, model);
             object output = result["output"];
-            if (textOutput)
-            {
-                var chunks = output as System.Collections.IEnumerable;
-                if (output is string) return (string)output;
-                if (chunks == null) throw new InvalidDataException("Модель анализа не вернула текст.");
-                var text = new StringBuilder();
-                foreach (object chunk in chunks) text.Append(Convert.ToString(chunk));
-                if (text.Length == 0) throw new InvalidDataException("Модель анализа вернула пустой текст.");
-                return text.ToString();
-            }
             var list = output as ArrayList;
             if (list != null && list.Count > 0) output = list[0];
             var array = output as object[];
@@ -393,6 +388,15 @@ namespace VanyaTools.Updater
             if (!Uri.TryCreate(url, UriKind.Absolute, out parsed) || parsed.Scheme != Uri.UriSchemeHttps)
                 throw new InvalidDataException("Replicate вернул некорректную ссылку на результат.");
             return url;
+        }
+
+        private static string ReadPredictionText(Dictionary<string, object> prediction, string model)
+        {
+            prediction.TryGetValue("output", out object output);
+            if (ReplicateTextOutput.TryRead(output, out string text, out bool unsupportedFormat)) return text;
+            throw new InvalidDataException(unsupportedFormat
+                ? "Анализатор " + model + " вернул результат в неподдерживаемом формате. Ожидалась строка или массив строк."
+                : "Анализатор " + model + " завершил запрос с пустым текстом. Для нового запроса нажмите «Продолжить».");
         }
 
         private static DateTime PredictionStartedUtc(Dictionary<string,object> prediction,string outputPath,JavaScriptSerializer serializer,DateTime fallbackUtc)

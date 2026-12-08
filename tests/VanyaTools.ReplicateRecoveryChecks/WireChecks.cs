@@ -21,9 +21,9 @@ internal static class WireChecks
             string file=Path.Combine(root,"wire-input.png");File.WriteAllBytes(file,new byte[]{10,20,30,40,50});
             string hash;using(var stream=File.OpenRead(file))hash=ReplicateSubmissionRecovery.Digest(stream);server.FileHash=hash;
             Dictionary<string,object> Input()=>new Dictionary<string,object>{{"prompt","Синтетическая буква А · золото"},{"image_input",new[]{"replicate-file:"+file}},{"resolution","2K"}};
-            object Invoke(string output,bool resumeOnly=false)
+            object Invoke(string output,bool resumeOnly=false,bool text=false,string model=Model)
             {
-                try{return method.Invoke(null,new object[]{"synthetic-not-a-real-token",Model,Input(),new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue},output,output+".cancel",false,resumeOnly});}
+                try{return method.Invoke(null,new object[]{"synthetic-not-a-real-token",model,Input(),new JavaScriptSerializer{MaxJsonLength=Int32.MaxValue},output,output+".cancel",text,resumeOnly});}
                 catch(TargetInvocationException e){throw e.InnerException;}
             }
             server.Reset("recover");bool resumeBlocked=false;try{Invoke(Path.Combine(root,"absent.png"),true);}catch(InvalidOperationException){resumeBlocked=true;}
@@ -54,6 +54,24 @@ internal static class WireChecks
             server.Mode="recover";server.IncludePrevious=true;Invoke(path);
             Program.Check(server.Posts==2 && File.ReadAllText(path+".prediction.json").Contains("recovered-2"),"Explicit retry attached a previous failed request instead of the new attempt.");
             server.IncludePrevious=false;
+            server.Reset("text-empty");
+            string analysis = Path.Combine(root, "analysis.txt");
+            bool empty = false;
+            try { Invoke(analysis, false, true, "openai/gpt-5-mini"); }
+            catch (InvalidDataException) { empty = true; }
+            Program.Check(empty && server.Posts == 1, "First empty text output triggered an automatic second POST.");
+            empty = false;
+            try { Invoke(analysis, true, true, "openai/gpt-5-mini"); }
+            catch (InvalidDataException) { empty = true; }
+            Program.Check(empty && server.Posts == 1, "Resume-only submitted a new request for an unusable text result.");
+            server.Mode = "text-valid";
+            string retryModel = "google/gemini-2.5-flash";
+            string report = (string)Invoke(analysis, false, true, retryModel);
+            var retryReceipt = new JavaScriptSerializer().Deserialize<ReplicateSubmissionStamp>(File.ReadAllText(analysis + ".submission.json"));
+            Program.Check(server.Posts == 2 && report == "Mock report", "Explicit retry of empty analysis did not return the new report in one POST.");
+            Program.Check(retryReceipt.Model == retryModel && retryReceipt.IgnoreIds.Contains("text-1"), "Text retry lost its selected model or original ignored ID.");
+            Invoke(analysis, false, true, retryModel);
+            Program.Check(server.Posts == 2, "Valid text was submitted again.");
             server.Reset("reject");path=Path.Combine(root,"reject.png");failed=false;try{Invoke(path);}catch(InvalidOperationException){failed=true;}
             Program.Check(failed && server.Posts==1 && !File.Exists(path+".submitted") && server.Lists==0,"Definite rejection classification changed.");
             foreach(string mode in new[]{"expired","finished-before","cancel-race","manual","cancel-fails","cancel-500-done","cancel-poll-fails","server-expired","cancel-pending","no-created"})
@@ -150,6 +168,11 @@ internal sealed class FakeReplicateServer:IDisposable
             ValidJson=Convert.ToString(payload["version"])=="google/nano-banana-2" && Convert.ToString(SeedInput["prompt"])=="Синтетическая буква А · золото" && !headers.ContainsKey("Transfer-Encoding") && !headers.ContainsKey("Expect") && headers["Content-Type"].Contains("utf-8");
             InlineImage=Convert.ToString(((System.Collections.IList)SeedInput["image_input"])[0]).StartsWith("data:image/png;base64,");
             code=_mode=="reject"?422:500;body=new Dictionary<string,object>{{"detail","Synthetic API error"}};
+            if (_mode == "text-empty" || _mode == "text-valid")
+            {
+                code = 201;
+                body = new { id = "text-" + Posts, status = "succeeded", output = _mode == "text-empty" ? new[] { " ", "\uFEFF" } : new[] { "Mock", " report" } };
+            }
         }
         else if(request[0]=="POST" && request[1]=="/v1/predictions/live-job/cancel")
         {

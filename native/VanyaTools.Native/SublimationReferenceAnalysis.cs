@@ -28,6 +28,23 @@ namespace VanyaTools.Native
                 ?? throw new InvalidDataException("Выберите доступный анализатор развёртки.");
         }
 
+        internal static bool HasText(string path)
+        {
+            return File.Exists(path) && VanyaTools.Updater.ReplicateTextOutput.TryRead(File.ReadAllText(path), out _);
+        }
+
+        internal static bool HasEmptySuccess(string outputPath)
+        {
+            string path = outputPath + ".prediction.json";
+            if (!File.Exists(path)) return false;
+            var serializer = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
+            var prediction = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+            if (prediction == null || !prediction.TryGetValue("status", out var status) ||
+                !String.Equals(status as string, "succeeded", StringComparison.Ordinal)) return false;
+            prediction.TryGetValue("output", out var output);
+            return !VanyaTools.Updater.ReplicateTextOutput.TryRead(output, out _);
+        }
+
         internal static Dictionary<string, object> Input(string model, string reference, string prompt, int maxOutputTokens)
         {
             string id = Find(model).Id;

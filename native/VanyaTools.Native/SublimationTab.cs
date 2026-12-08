@@ -191,19 +191,24 @@ namespace VanyaTools.Native
             { Report("Для продолжения нужен ключ Replicate.", true); return; }
             if (SublimationFailure.BlocksResume(_job.ProviderBlocked, File.Exists(_job.FinalPath)))
             { Report(SublimationFailure.SensitiveMessage, true); return; }
-            string selected = ((SublimationModels.Choice)_analysisModel.SelectedItem).Id;
-            if (selected != _job.AnalysisModelId && !File.Exists(_job.FinalPath) && !File.Exists(_job.GeneratedPath))
+            try
             {
-                string path = IsSleeve(_job.Part) ? _job.FocusPath : _job.AnalysisPath;
-                if (!File.Exists(_job.AnalysisPath) && !File.Exists(path) &&
-                    !File.Exists(path + ".submitted") && !File.Exists(path + ".prediction.json"))
+                string selected = ((SublimationModels.Choice)_analysisModel.SelectedItem).Id;
+                if (selected != _job.AnalysisModelId && !File.Exists(_job.FinalPath) && !File.Exists(_job.GeneratedPath))
                 {
-                    _job.AnalysisModelId = selected;
-                    _job.AnalysisKey = AnalysisKey(_job);
-                    SaveJob(_job);
+                    string path = IsSleeve(_job.Part) ? _job.FocusPath : _job.AnalysisPath;
+                    if (!SublimationReferenceAnalysis.HasText(_job.AnalysisPath) && !SublimationReferenceAnalysis.HasText(path) &&
+                        ((!File.Exists(path + ".submitted") && !File.Exists(path + ".prediction.json")) ||
+                            SublimationReferenceAnalysis.HasEmptySuccess(path)))
+                    {
+                        _job.AnalysisModelId = selected;
+                        _job.AnalysisKey = AnalysisKey(_job);
+                        SaveJob(_job);
+                    }
+                    else _analysisModel.SelectedItem = SublimationReferenceAnalysis.Find(_job.AnalysisModelId);
                 }
-                else _analysisModel.SelectedItem = SublimationReferenceAnalysis.Find(_job.AnalysisModelId);
             }
+            catch (Exception ex) { Report(ex.GetBaseException().Message, true); return; }
             await Execute(key, resumed: true);
         }
 
@@ -220,14 +225,15 @@ namespace VanyaTools.Native
                 if (!File.Exists(_job.FinalPath))
                 {
                     bool sleeve = IsSleeve(_job.Part);
-                    if (!File.Exists(_job.AnalysisPath) || (sleeve && !File.Exists(_job.ReferencePath)))
+                    bool generate = !File.Exists(_job.GeneratedPath) || new FileInfo(_job.GeneratedPath).Length == 0;
+                    if (generate && (!SublimationReferenceAnalysis.HasText(_job.AnalysisPath) || (sleeve && !File.Exists(_job.ReferencePath))))
                     {
                         if (sleeve)
                         {
                             SetStage("1/4 · Поиск рукава на мокапе");
                             string sourcePath = _job.Source;
                             BitmapSource analysisImage = FitForAnalysis(AiPrintTab.Bitmap(sourcePath));
-                            if (!File.Exists(_job.FocusPath))
+                            if (!SublimationReferenceAnalysis.HasText(_job.FocusPath))
                             {
                                 string reference = await Task.Run(() => AiPrintTab.DataUri(
                                     FitForAnalysis(AiPrintTab.Bitmap(sourcePath)), 2048, 2000000), cancellation);
@@ -254,11 +260,12 @@ namespace VanyaTools.Native
                     cancellation.ThrowIfCancellationRequested();
                     if (sleeve && File.Exists(_job.ReferencePath))
                         _sourcePreview.Source = AiPrintTab.Bitmap(_job.ReferencePath);
-                    string analysis = File.ReadAllText(_job.AnalysisPath).Trim();
-                    if (analysis.Length == 0) throw new InvalidDataException("Анализатор не описал деталь. Попробуйте ещё раз.");
-                    _analysis.Text = analysis;
-                    if (!File.Exists(_job.GeneratedPath))
+                    if (generate)
                     {
+                        if (!SublimationReferenceAnalysis.HasText(_job.AnalysisPath))
+                            throw new InvalidDataException("В ответе анализатора нет описания детали. Выберите анализатор и нажмите «Продолжить с готового этапа» для нового запроса.");
+                        string analysis = File.ReadAllText(_job.AnalysisPath).Trim();
+                        _analysis.Text = analysis;
                         SetStage("2/4 · " + SublimationModels.Find(_job.ModelId).Name + " · Создание плоской развёртки");
                         string referencePath = sleeve ? _job.ReferencePath : _job.Source;
                         string reference = await Task.Run(() => AiPrintTab.DataUri(AiPrintTab.Bitmap(referencePath), 2048, 4000000), cancellation);
@@ -670,6 +677,7 @@ namespace VanyaTools.Native
                 if (!File.Exists(candidate.MetadataPath) || !File.Exists(candidate.Source)) continue;
                 try
                 {
+                    if (!SublimationReferenceAnalysis.HasText(candidate.AnalysisPath)) continue;
                     ReadMetadata(candidate);
                     string key = candidate.AnalysisKey ?? AnalysisKey(candidate);
                     if (key == job.AnalysisKey && SublimationAnalysisCache.Copy(directory, job.Directory, IsSleeve(job.Part)))
