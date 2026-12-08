@@ -21,14 +21,13 @@ namespace VanyaTools.Native
     // Saved cutting patterns additionally define orientation, allowances and paired seams.
     internal sealed class SublimationKitTab : UserControl
     {
-        private const string AnalysisModel = "anthropic/claude-4.5-sonnet";
         private const string ImageModel = "black-forest-labs/flux-2-pro";
         private readonly Func<string, string, string> _import;
         private readonly Action<string, bool> _status;
         private readonly Func<string> _captureSelection, _token;
         private readonly Func<SublimationCapture> _captureContext;
         private readonly Func<string, string, RasterInsertionSource, int, int, string> _importContext;
-        private readonly ComboBox _part;
+        private readonly ComboBox _part, _analysisModel;
         private readonly ComboBox _template;
         private readonly StackPanel _templateBlock, _manualDimensions;
         private readonly TextBlock _templateSummary;
@@ -59,7 +58,7 @@ namespace VanyaTools.Native
 
         private sealed class Job
         {
-            public string Directory, Source, Part, Hint, ReadyPath;
+            public string Directory, Source, Part, Hint, ReadyPath, AnalysisModelId;
             public int Width, Height;
             public bool Upscale, Focused, ProviderBlocked;
             public SublimationPatternPiece Pattern;
@@ -113,6 +112,11 @@ namespace VanyaTools.Native
             _part.SelectionChanged += (_, __) => SetDefaultSize();
             panel.Children.Add(_part);
             panel.Children.Add(Note("Спереди: правый рукав слева, левый справа."));
+            panel.Children.Add(Label("Анализатор · Replicate", false));
+            _analysisModel = new ComboBox { FontSize = 11, Margin = new Thickness(0, 0, 0, 5),
+                ItemsSource = SublimationReferenceAnalysis.Choices };
+            SelectAnalysisModel(SublimationReferenceAnalysis.Model);
+            panel.Children.Add(_analysisModel);
 
             _templateBlock = new StackPanel(); panel.Children.Add(_templateBlock);
             _templateBlock.Children.Add(Label("Шаблон лекал", false));
@@ -214,7 +218,7 @@ namespace VanyaTools.Native
                         string partDirectory = Path.Combine(directory, PartId(part));
                         Directory.CreateDirectory(partDirectory);
                         var pattern = template?.Piece(PartId(part));
-                        var job = new Job { Directory = partDirectory, Source = source, Part = part,
+                        var job = new Job { Directory = partDirectory, Source = source, Part = part, AnalysisModelId = SelectedAnalysisModel,
                             Hint = _hint.Text.Trim(), Width = pattern?.Width ?? (IsSleeve(part) ? sleeveWidth : width),
                             Height = pattern?.Height ?? (IsSleeve(part) ? sleeveHeight : height), Upscale = _upscale.IsChecked == true,
                             Focused = true, Pattern = pattern, SourceContext = sourceContext };
@@ -234,7 +238,7 @@ namespace VanyaTools.Native
                 }
                 else
                 {
-                    first = new Job { Directory = directory, Source = source, Part = Convert.ToString(_part.SelectedItem),
+                    first = new Job { Directory = directory, Source = source, Part = Convert.ToString(_part.SelectedItem), AnalysisModelId = SelectedAnalysisModel,
                         Hint = _hint.Text.Trim(), Width = width, Height = height, Upscale = _upscale.IsChecked == true, SourceContext = sourceContext };
                     SaveJob(first);
                 }
@@ -259,7 +263,63 @@ namespace VanyaTools.Native
             if (needsGeneration && HasBlockedGeneration()) { Report(SensitiveMessage, true); return; }
             if (needsGeneration && (String.IsNullOrWhiteSpace(key) || key.Length < 8))
             { Report("Для продолжения нужен ключ Replicate.", true); return; }
+            try { if (needsGeneration) ChooseAnalysisForResume(); }
+            catch (Exception ex) { Report(ex.GetBaseException().Message, true); return; }
             await Execute(key);
+        }
+
+        private string SelectedAnalysisModel => ((SublimationModels.Choice)_analysisModel.SelectedItem).Id;
+
+        private void SelectAnalysisModel(string id)
+        {
+            _analysisModel.SelectedItem = SublimationReferenceAnalysis.Choices.FirstOrDefault(c => c.Id == id)
+                ?? SublimationReferenceAnalysis.Find(null);
+        }
+
+        private static string ReadAnalysisModel(Dictionary<string, object> details)
+        {
+            return details.TryGetValue("analysis_model", out var value) ? Convert.ToString(value) : null;
+        }
+
+        private void ChooseAnalysisForResume()
+        {
+            Job first = _set == null ? _job : _set[0];
+            string output;
+            if (_set != null)
+            {
+                if (_set.Where(j => !Ready(j.FinalPath)).All(j => Ready(j.AnalysisPath) && Ready(j.ReferencePath))) return;
+                output = Path.Combine(_setDirectory, "set-analysis.txt");
+            }
+            else
+            {
+                bool sleeve = IsSleeve(first.Part);
+                if (Ready(first.AnalysisPath) && (!sleeve || Ready(first.ReferencePath))) return;
+                output = sleeve ? first.FocusPath : first.AnalysisPath;
+            }
+            if (Ready(output)) return;
+
+            string model = SelectedAnalysisModel;
+            // HTTP rejection before a prediction was created clears .submitted but
+            // can leave a submission receipt. That receipt alone does not pin a model.
+            if (File.Exists(output + ".submitted") || File.Exists(output + ".prediction.json"))
+            {
+                model = first.AnalysisModelId;
+                if (File.Exists(output + ".submission.json"))
+                {
+                    var receipt = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(output + ".submission.json"));
+                    if (receipt.TryGetValue("Model", out var actual) && !String.IsNullOrWhiteSpace(Convert.ToString(actual)))
+                        model = Convert.ToString(actual);
+                }
+                if (String.IsNullOrWhiteSpace(model) && !File.Exists(output + ".prediction.json"))
+                    throw new InvalidOperationException("Старый запрос уже отправлен. Его модель не сохранена. Проверьте историю Replicate.");
+                model = SublimationReferenceAnalysis.Find(model).Id;
+                SelectAnalysisModel(model);
+            }
+            foreach (var job in _set ?? new List<Job> { first })
+            {
+                job.AnalysisModelId = model;
+                SaveJob(job);
+            }
         }
 
         private async Task Execute(string key)
@@ -359,12 +419,9 @@ namespace VanyaTools.Native
                 string sourcePath = _set[0].Source;
                 string reference = await Task.Run(() => AiPrintTab.DataUri(
                     FitForAnalysis(AiPrintTab.Bitmap(sourcePath)), 2048, 2000000), cancellation);
-                await Predict(AnalysisModel, key, new Dictionary<string, object>
-                {
-                    ["image"] = reference,
-                    ["prompt"] = SublimationReferenceAnalysis.Prompt(source.PixelWidth, source.PixelHeight, _set[0].Hint),
-                    ["max_tokens"] = 4096, ["max_image_resolution"] = 2.0
-                }, analysisPath, cancellation);
+                await Predict(_set[0].AnalysisModelId, key,
+                    SublimationReferenceAnalysis.Input(_set[0].AnalysisModelId, reference, SublimationReferenceAnalysis.Prompt(source.PixelWidth, source.PixelHeight, _set[0].Hint), 4096),
+                    analysisPath, cancellation);
             }
             Dictionary<string, SublimationReferenceAnalysis.Part> parts;
             try { parts = SublimationReferenceAnalysis.Parse(File.ReadAllText(analysisPath), source.PixelWidth, source.PixelHeight); }
@@ -390,7 +447,7 @@ namespace VanyaTools.Native
             if (!Ready(_job.FinalPath))
             {
                 bool sleeve = IsSleeve(_job.Part);
-                if (!File.Exists(_job.AnalysisPath) || (sleeve && !File.Exists(_job.ReferencePath)))
+                if (!Ready(_job.AnalysisPath) || (sleeve && !Ready(_job.ReferencePath)))
                 {
                     if (sleeve)
                     {
@@ -399,12 +456,10 @@ namespace VanyaTools.Native
                         string sourcePath = _job.Source;
                         string reference = await Task.Run(() => AiPrintTab.DataUri(
                             FitForAnalysis(AiPrintTab.Bitmap(sourcePath)), 2048, 2000000), cancellation);
-                        if (!File.Exists(_job.FocusPath))
-                            await Predict(AnalysisModel, key, new Dictionary<string, object>
-                            {
-                                ["image"] = reference, ["prompt"] = SleeveFocusPrompt(_job, analysisImage.PixelWidth, analysisImage.PixelHeight),
-                                ["max_tokens"] = 1024, ["max_image_resolution"] = 2.0
-                            }, _job.FocusPath, cancellation);
+                        if (!Ready(_job.FocusPath))
+                            await Predict(_job.AnalysisModelId, key,
+                                SublimationReferenceAnalysis.Input(_job.AnalysisModelId, reference, SleeveFocusPrompt(_job, analysisImage.PixelWidth, analysisImage.PixelHeight), 1024),
+                                _job.FocusPath, cancellation);
                         SleeveFocus focus = ParseSleeveFocus(File.ReadAllText(_job.FocusPath), _job.Part,
                             analysisImage.PixelWidth, analysisImage.PixelHeight);
                         if (!File.Exists(_job.ReferencePath) || new FileInfo(_job.ReferencePath).Length == 0)
@@ -416,11 +471,9 @@ namespace VanyaTools.Native
                     {
                         SetStage("1/4 · Анализ композиции и надписей");
                         string reference = await Task.Run(() => AiPrintTab.DataUri(AiPrintTab.Bitmap(_job.Source), 2048, 2000000), cancellation);
-                        await Predict(AnalysisModel, key, new Dictionary<string, object>
-                        {
-                            ["image"] = reference, ["prompt"] = AnalysisPrompt(_job),
-                            ["max_tokens"] = 1024, ["max_image_resolution"] = 2.0
-                        }, _job.AnalysisPath, cancellation);
+                        await Predict(_job.AnalysisModelId, key,
+                            SublimationReferenceAnalysis.Input(_job.AnalysisModelId, reference, AnalysisPrompt(_job), 1024),
+                            _job.AnalysisPath, cancellation);
                     }
                 }
                 cancellation.ThrowIfCancellationRequested();
@@ -733,15 +786,15 @@ namespace VanyaTools.Native
         private void UpdatePrice(BitmapSource source)
         {
             _price.Text = _set != null
-                ? "Комплект: 4 генерации FLUX.2 Pro и общий анализ Claude." +
+                ? "Комплект: 4 генерации FLUX.2 Pro и общий анализ " + SublimationReferenceAnalysis.Find(_job.AnalysisModelId).Name + "." +
                     (_job.Upscale ? " Дополнительно 16 запросов увеличения. Стоимость — по тарифам Replicate." : " Стоимость — по тарифам Replicate.")
-                : "Одна генерация FLUX.2 Pro и анализ Claude." +
+                : "Одна генерация FLUX.2 Pro и анализ " + SublimationReferenceAnalysis.Find(_job.AnalysisModelId).Name + "." +
                     (_job.Upscale ? " Дополнительно 4 запроса увеличения. Стоимость — по тарифам Replicate." : " Стоимость — по тарифам Replicate.");
         }
 
         private void SetBusy(bool value)
         {
-            _busy = value; _run.IsEnabled = !value;
+            _busy = value; _run.IsEnabled = _analysisModel.IsEnabled = !value;
             _part.IsEnabled = !value;
             _template.IsEnabled = _newTemplate.IsEnabled = !value;
             _editTemplate.IsEnabled = !value && SelectedTemplate() != null;
@@ -769,7 +822,7 @@ namespace VanyaTools.Native
             {
                 ["part"] = job.Part, ["hint"] = job.Hint, ["width"] = job.Width,
                 ["height"] = job.Height, ["upscale"] = job.Upscale, ["focused"] = job.Focused, ["source_context"] = job.SourceContext,
-                ["provider_blocked"] = job.ProviderBlocked
+                ["analysis_model"] = job.AnalysisModelId, ["provider_blocked"] = job.ProviderBlocked
             };
             File.WriteAllText(job.MetadataPath + ".tmp", new JavaScriptSerializer().Serialize(details));
             if (File.Exists(job.MetadataPath)) File.Replace(job.MetadataPath + ".tmp", job.MetadataPath, null);
@@ -873,7 +926,7 @@ namespace VanyaTools.Native
                             var job = new Job { Directory = partDirectory, Source = source, Part = part,
                                 Width = Convert.ToInt32(details["width"]), Height = Convert.ToInt32(details["height"]),
                                 Hint = Convert.ToString(details["hint"]), Upscale = Convert.ToBoolean(details["upscale"]), Focused = true,
-                                SourceContext = ReadSourceContext(details),
+                                AnalysisModelId = ReadAnalysisModel(details), SourceContext = ReadSourceContext(details),
                                 ProviderBlocked = details.ContainsKey("provider_blocked") && Convert.ToBoolean(details["provider_blocked"]) };
                             job.Pattern = template?.Piece(PartId(part));
                             if (job.Width < 20 || job.Height < 20 || job.Width > 1200 || job.Height > 1200 ||
@@ -889,6 +942,7 @@ namespace VanyaTools.Native
                         _hint.Text = jobs[0].Hint; _upscale.IsChecked = jobs[0].Upscale;
                         _sourcePreview.Source = AiPrintTab.Bitmap(source);
                         _setDirectory = directory; _set = jobs; _job = jobs[0];
+                        SelectAnalysisModel(_job.AnalysisModelId);
                         _setTemplate = template; _outputDirectory = directory;
                         _proofPath = Path.Combine(directory, "seam-proof.png");
                         if (Ready(_proofPath)) _proof.Visibility = Visibility.Visible;
@@ -922,6 +976,7 @@ namespace VanyaTools.Native
                         if (Ready(_job.MetadataPath))
                         {
                             var details = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(_job.MetadataPath));
+                            _job.AnalysisModelId = ReadAnalysisModel(details); SelectAnalysisModel(_job.AnalysisModelId);
                             _job.SourceContext = ReadSourceContext(details); _job.Part = Convert.ToString(details["part"]);
                             _job.ProviderBlocked = details.ContainsKey("provider_blocked") && Convert.ToBoolean(details["provider_blocked"]);
                             _job.Width = Convert.ToInt32(details["width"]); _job.Height = Convert.ToInt32(details["height"]);
@@ -952,6 +1007,7 @@ namespace VanyaTools.Native
                             candidate.Width = Convert.ToInt32(details["width"]);
                             candidate.Height = Convert.ToInt32(details["height"]);
                             candidate.Upscale = Convert.ToBoolean(details["upscale"]);
+                            candidate.AnalysisModelId = ReadAnalysisModel(details);
                             candidate.SourceContext = ReadSourceContext(details);
                             candidate.ProviderBlocked = details.ContainsKey("provider_blocked") && Convert.ToBoolean(details["provider_blocked"]);
                         }
@@ -969,6 +1025,7 @@ namespace VanyaTools.Native
                         }
                         else continue;
                         _job = candidate;
+                        SelectAnalysisModel(_job.AnalysisModelId);
                         _part.SelectedItem = candidate.Part;
                         _width.Text = candidate.Width.ToString(CultureInfo.InvariantCulture);
                         _height.Text = candidate.Height.ToString(CultureInfo.InvariantCulture);

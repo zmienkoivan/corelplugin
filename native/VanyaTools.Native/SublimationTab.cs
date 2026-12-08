@@ -20,12 +20,12 @@ namespace VanyaTools.Native
     // adds the actual cutting pattern in CorelDRAW after inspecting the result.
     internal sealed class SublimationTab : UserControl
     {
-        private const string AnalysisModel = "anthropic/claude-4.5-sonnet";
         private readonly Func<string, string, RasterInsertionSource, int, int, string> _import;
         private readonly Action<string, bool> _status;
         private readonly Func<SublimationCapture> _captureSelection;
         private readonly Func<string> _token;
-        private readonly ComboBox _part, _imageModel;
+        private readonly ComboBox _part, _imageModel, _analysisModel;
+        internal Func<string, string, Dictionary<string, object>, string, CancellationToken, Task> PredictionOverride { get; set; }
         private readonly TextBox _width, _height, _hint, _analysis;
         private readonly CheckBox _upscale;
         private readonly Image _sourcePreview, _resultPreview;
@@ -49,6 +49,7 @@ namespace VanyaTools.Native
             public DateTime? InsertedUtc;
             public string InsertionError;
             public string ModelId = SublimationModels.DefaultId;
+            public string AnalysisModelId = SublimationReferenceAnalysis.Model;
             public int Width, Height;
             public bool Upscale, ProviderBlocked;
             public string AnalysisPath { get { return Path.Combine(Directory, "analysis.txt"); } }
@@ -83,7 +84,7 @@ namespace VanyaTools.Native
             _part.SelectedIndex = 0;
             _part.SelectionChanged += (_, __) => SetDefaultSize();
             detail.Children.Add(_part);
-            var model = new StackPanel(); model.Children.Add(Label("Модель", false));
+            var model = new StackPanel(); model.Children.Add(Label("Модель рисунка", false));
             _imageModel = new ComboBox { FontSize = 10, Margin = new Thickness(0, 0, 0, 5) };
             foreach (var choice in SublimationModels.Choices) _imageModel.Items.Add(choice);
             _imageModel.SelectedIndex = 0;
@@ -93,6 +94,10 @@ namespace VanyaTools.Native
                 if (_price != null) _price.Text = "Replicate · цена зависит от выбранной модели. Новый запуск — новый запрос.";
             };
             model.Children.Add(_imageModel); Grid.SetColumn(model, 1); choices.Children.Add(model); panel.Children.Add(choices);
+            panel.Children.Add(Label("Анализатор · Replicate", false));
+            _analysisModel = new ComboBox { ItemsSource = SublimationReferenceAnalysis.Choices, SelectedIndex = 0,
+                FontSize = 11, Margin = new Thickness(0, 0, 0, 5) };
+            panel.Children.Add(_analysisModel);
             DockerHelp.Add(panel, "Спереди: правый рукав слева, левый справа.");
 
             panel.Children.Add(Label("Размер прямоугольника, мм: ширина × высота", false));
@@ -160,7 +165,7 @@ namespace VanyaTools.Native
                 CleanupCapturedSelection(selected.Path);
                 _job = new Job { Directory = directory, Source = source, Part = Convert.ToString(_part.SelectedItem),
                     Hint = _hint.Text.Trim(), Width = width, Height = height, Upscale = _upscale.IsChecked == true,
-                    ModelId = model, SourceContext = selected.Source };
+                    ModelId = model, AnalysisModelId = ((SublimationModels.Choice)_analysisModel.SelectedItem).Id, SourceContext = selected.Source };
                 _job.AnalysisKey = AnalysisKey(_job);
                 bool reused = false;
                 try { reused = ReuseAnalysis(_job); }
@@ -186,6 +191,19 @@ namespace VanyaTools.Native
             { Report("Для продолжения нужен ключ Replicate.", true); return; }
             if (SublimationFailure.BlocksResume(_job.ProviderBlocked, File.Exists(_job.FinalPath)))
             { Report(SublimationFailure.SensitiveMessage, true); return; }
+            string selected = ((SublimationModels.Choice)_analysisModel.SelectedItem).Id;
+            if (selected != _job.AnalysisModelId && !File.Exists(_job.FinalPath) && !File.Exists(_job.GeneratedPath))
+            {
+                string path = IsSleeve(_job.Part) ? _job.FocusPath : _job.AnalysisPath;
+                if (!File.Exists(_job.AnalysisPath) && !File.Exists(path) &&
+                    !File.Exists(path + ".submitted") && !File.Exists(path + ".prediction.json"))
+                {
+                    _job.AnalysisModelId = selected;
+                    _job.AnalysisKey = AnalysisKey(_job);
+                    SaveJob(_job);
+                }
+                else _analysisModel.SelectedItem = SublimationReferenceAnalysis.Find(_job.AnalysisModelId);
+            }
             await Execute(key, resumed: true);
         }
 
@@ -207,14 +225,16 @@ namespace VanyaTools.Native
                         if (sleeve)
                         {
                             SetStage("1/4 · Поиск рукава на мокапе");
-                            BitmapSource analysisImage = FitForAnalysis(AiPrintTab.Bitmap(_job.Source));
-                            string reference = await Task.Run(() => AiPrintTab.DataUri(analysisImage, 2048, 2000000), cancellation);
+                            string sourcePath = _job.Source;
+                            BitmapSource analysisImage = FitForAnalysis(AiPrintTab.Bitmap(sourcePath));
                             if (!File.Exists(_job.FocusPath))
-                                await Predict(AnalysisModel, key, new Dictionary<string, object>
-                                {
-                                    ["image"] = reference, ["prompt"] = SleeveFocusPrompt(_job, analysisImage.PixelWidth, analysisImage.PixelHeight),
-                                    ["max_tokens"] = 1024, ["max_image_resolution"] = 2.0
-                                }, _job.FocusPath, cancellation);
+                            {
+                                string reference = await Task.Run(() => AiPrintTab.DataUri(
+                                    FitForAnalysis(AiPrintTab.Bitmap(sourcePath)), 2048, 2000000), cancellation);
+                                await Predict(_job.AnalysisModelId, key,
+                                    SublimationReferenceAnalysis.Input(_job.AnalysisModelId, reference, SleeveFocusPrompt(_job, analysisImage.PixelWidth, analysisImage.PixelHeight), 1024),
+                                    _job.FocusPath, cancellation);
+                            }
                             SleeveFocus focus = ParseSleeveFocus(File.ReadAllText(_job.FocusPath), _job.Part,
                                 analysisImage.PixelWidth, analysisImage.PixelHeight);
                             if (!File.Exists(_job.ReferencePath) || new FileInfo(_job.ReferencePath).Length == 0)
@@ -226,11 +246,9 @@ namespace VanyaTools.Native
                         {
                             SetStage("1/4 · Анализ композиции и надписей");
                             string reference = await Task.Run(() => AiPrintTab.DataUri(AiPrintTab.Bitmap(_job.Source), 2048, 2000000), cancellation);
-                            await Predict(AnalysisModel, key, new Dictionary<string, object>
-                            {
-                                ["image"] = reference, ["prompt"] = AnalysisPrompt(_job),
-                                ["max_tokens"] = 1024, ["max_image_resolution"] = 2.0
-                            }, _job.AnalysisPath, cancellation);
+                            await Predict(_job.AnalysisModelId, key,
+                                SublimationReferenceAnalysis.Input(_job.AnalysisModelId, reference, AnalysisPrompt(_job), 1024),
+                                _job.AnalysisPath, cancellation);
                         }
                     }
                     cancellation.ThrowIfCancellationRequested();
@@ -342,6 +360,7 @@ namespace VanyaTools.Native
 
         private async Task Predict(string model, string key, Dictionary<string, object> input, string output, CancellationToken cancellation)
         {
+            if (PredictionOverride != null) { await PredictionOverride(model, key, input, output, cancellation); return; }
             string name = _stage;
             await Task.Run(() => ReplicateWorkerClient.Run(model, key, input, output,
                 progress => Dispatcher.BeginInvoke(new Action(() =>
@@ -557,13 +576,13 @@ namespace VanyaTools.Native
             double upscale = _job.Upscale ? 0.008 : 0;
             _price.Text = "Цена: FLUX ~$" + flux.ToString("0.000", CultureInfo.InvariantCulture) +
                 " · AI ×4 ~$" + upscale.ToString("0.000", CultureInfo.InvariantCulture) +
-                " · анализ Claude ~$0.01–0.02.";
+                " · анализ " + SublimationReferenceAnalysis.Find(_job.AnalysisModelId).Name + " — по тарифу Replicate.";
         }
 
         private void SetBusy(bool value)
         {
             _busy = value; _run.IsEnabled = !value;
-            _part.IsEnabled = _imageModel.IsEnabled = !value;
+            _part.IsEnabled = _analysisModel.IsEnabled = _imageModel.IsEnabled = !value;
             _width.IsEnabled = _height.IsEnabled = _hint.IsEnabled = _upscale.IsEnabled = !value;
             _cancel.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
             _cancel.IsEnabled = value;
@@ -609,7 +628,7 @@ namespace VanyaTools.Native
             {
                 ["part"] = job.Part, ["hint"] = job.Hint, ["width"] = job.Width,
                 ["height"] = job.Height, ["upscale"] = job.Upscale,
-                ["provider_blocked"] = job.ProviderBlocked, ["image_model"] = job.ModelId,
+                ["provider_blocked"] = job.ProviderBlocked, ["image_model"] = job.ModelId, ["analysis_model"] = job.AnalysisModelId,
                 ["source_context"] = job.SourceContext, ["analysis_key"] = job.AnalysisKey,
                 ["created_utc"] = job.CreatedUtc, ["inserted_utc"] = job.InsertedUtc,
                 ["insertion_error"] = job.InsertionError
@@ -627,6 +646,7 @@ namespace VanyaTools.Native
             job.Height = Convert.ToInt32(details["height"]);
             job.Upscale = Convert.ToBoolean(details["upscale"]);
             job.ModelId = SublimationModels.StoredModel(details.ContainsKey("image_model") ? Convert.ToString(details["image_model"]) : null);
+            job.AnalysisModelId = SublimationReferenceAnalysis.Find(details.ContainsKey("analysis_model") ? Convert.ToString(details["analysis_model"]) : null).Id;
             job.ProviderBlocked = details.ContainsKey("provider_blocked") && Convert.ToBoolean(details["provider_blocked"]);
             job.AnalysisKey = details.ContainsKey("analysis_key") ? Convert.ToString(details["analysis_key"]) : null;
             job.InsertionError = details.ContainsKey("insertion_error") ? Convert.ToString(details["insertion_error"]) : null;
@@ -667,7 +687,7 @@ namespace VanyaTools.Native
             int stride = checked(image.PixelWidth * 4);
             byte[] pixels = new byte[checked(stride * image.PixelHeight)];
             image.CopyPixels(pixels, stride, 0);
-            return SublimationAnalysisCache.PixelKey(pixels, image.PixelWidth, image.PixelHeight,
+            return job.AnalysisModelId + ":" + SublimationAnalysisCache.PixelKey(pixels, image.PixelWidth, image.PixelHeight,
                 job.Part, job.Hint, job.Width, job.Height);
         }
 
@@ -865,6 +885,7 @@ namespace VanyaTools.Native
                         _job = candidate;
                         _part.SelectedItem = candidate.Part;
                         _imageModel.SelectedItem = SublimationModels.Find(candidate.ModelId);
+                        _analysisModel.SelectedItem = SublimationReferenceAnalysis.Find(candidate.AnalysisModelId);
                         _width.Text = candidate.Width.ToString(CultureInfo.InvariantCulture);
                         _height.Text = candidate.Height.ToString(CultureInfo.InvariantCulture);
                         _hint.Text = candidate.Hint ?? "";

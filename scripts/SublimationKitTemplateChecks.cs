@@ -274,6 +274,8 @@ public sealed class SublimationKitTemplateChecks
     {
         reference = Path.Combine(root, "reference.png");
         object tab = Tab();
+        ((ComboBox)Field(tab, "_part")).SelectedIndex = 0;
+        SublimationKitChecks.SelectAnalysis((ComboBox)Field(tab, "_analysisModel"), SublimationKitChecks.Gpt);
         ((IList)Field(tab, "_templates")).Add(template); var choice = (ComboBox)Field(tab, "_template"); choice.Items.Add("Проверка лекал"); choice.SelectedIndex = choice.Items.Count - 1;
         ((CheckBox)Field(tab, "_upscale")).IsChecked = false;
         Execute(tab, "Start");
@@ -282,6 +284,8 @@ public sealed class SublimationKitTemplateChecks
         Check(File.Exists(Path.Combine(directory, "front", "panel-300dpi.png")), "First template panel lost on interruption: " + lastError);
         Set(template, "Name", "Шаблон изменён после запуска");
         object restored = Tab();
+        foreach (object job in (IEnumerable)Field(restored, "_set"))
+            SublimationKitChecks.CheckSavedModel(job, SublimationKitChecks.Gpt);
         Check((string)Get(Field(restored, "_setTemplate"), "Name") == "Проверка лекал", "Resumed job picked edited template instead of snapshot");
         Execute(restored, "Resume");
         Check(imports == 1 && received != null, "Template pipeline failed: " + lastError);
@@ -304,6 +308,8 @@ public sealed class SublimationKitTemplateChecks
         requests++;
         if (output.EndsWith("set-analysis.txt"))
         {
+            Check(model == SublimationKitChecks.Gpt, "Template set ignored selected analyser");
+            SublimationKitChecks.CheckAnalysisRequest(model, input, 4096, "left-sleeve");
             var data = new { parts = Ids.Select((id, i) => new { id, box = new[] { (i % 2) * 256, (i / 2) * 256, (i % 2 + 1) * 256, (i / 2 + 1) * 256 }, description = "Фактическое описание узора " + id }).ToArray() };
             File.WriteAllText(output, new JavaScriptSerializer().Serialize(data)); return Task.FromResult(true);
         }

@@ -12,6 +12,45 @@ namespace VanyaTools.Native
 {
     internal static class SublimationReferenceAnalysis
     {
+        internal const string Model = "google/gemini-2.5-flash";
+        internal const string GptModel = "openai/gpt-5-mini";
+        internal const string ClaudeModel = "anthropic/claude-sonnet-4.6";
+        internal static readonly SublimationModels.Choice[] Choices = {
+            new SublimationModels.Choice(Model, "Gemini 2.5 Flash"),
+            new SublimationModels.Choice(GptModel, "GPT-5 mini"),
+            new SublimationModels.Choice(ClaudeModel, "Claude Sonnet 4.6")
+        };
+
+        internal static SublimationModels.Choice Find(string id)
+        {
+            if (String.IsNullOrEmpty(id)) return Choices[0];
+            return Choices.FirstOrDefault(choice => choice.Id == id)
+                ?? throw new InvalidDataException("Выберите доступный анализатор развёртки.");
+        }
+
+        internal static Dictionary<string, object> Input(string model, string reference, string prompt, int maxOutputTokens)
+        {
+            string id = Find(model).Id;
+            if (id == GptModel)
+                return new Dictionary<string, object> {
+                    ["image_input"] = new[] { reference }, ["prompt"] = prompt,
+                    ["max_completion_tokens"] = maxOutputTokens, ["reasoning_effort"] = "minimal"
+                };
+            if (id == ClaudeModel)
+                return new Dictionary<string, object> {
+                    ["image"] = reference, ["prompt"] = prompt,
+                    ["max_tokens"] = maxOutputTokens, ["max_image_resolution"] = 2.0
+                };
+            return new Dictionary<string, object>
+            {
+                ["images"] = new[] { reference },
+                ["prompt"] = prompt,
+                ["max_output_tokens"] = maxOutputTokens,
+                ["temperature"] = 0,
+                ["thinking_budget"] = 0
+            };
+        }
+
         internal sealed class Part
         {
             public double Left, Top, Right, Bottom;

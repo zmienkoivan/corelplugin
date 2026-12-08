@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Expression = System.Linq.Expressions.Expression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -39,30 +40,172 @@ public sealed class SublimationKitChecks
         test.ImportPlacement(assembly);
         test.TerminalRejection(assembly);
         test.Preview(root);
+        test.SingleAnalysis(2, "analysis.txt", "Analyze ONLY", Gpt);
+        test.SingleAnalysis(3, "sleeve-focus-v2.txt", "LEFT_BOX", Claude);
+        test.Standalone(assembly, 1, Gemini, "analysis.txt", "Analyze ONLY");
+        test.Standalone(assembly, 2, Gpt, "sleeve-focus-v2.txt", "LEFT_BOX");
+        test.Standalone(assembly, 3, Claude, "sleeve-focus-v2.txt", "LEFT_BOX");
         Console.WriteLine("Sublimation: " + test.checks + " checks passed; no network or CorelDRAW required.");
         Console.WriteLine("Fixtures and generated panels: " + root);
     }
 
-    private object Field(object target, string name) { return tabType.GetField(name, Instance).GetValue(target); }
+    private object Field(object target, string name) { return target.GetType().GetField(name, Instance).GetValue(target); }
     private TextBox Text(object target, string name) { return (TextBox)Field(target, name); }
     private void Check(bool value, string message) { if (!value) throw new Exception(message); checks++; }
     private void Near(double a, double b) { Check(Math.Abs(a - b) < 0.02, "Expected " + b + ", got " + a); }
     private void Status(string message, bool error) { if (error) lastError = message; }
     private string Capture() { captures++; return fixture; }
 
-    private object Tab()
+    private object Tab(Func<string, string, Dictionary<string, object>, string, CancellationToken, Task> predict = null)
     {
         var ctor = tabType.GetConstructors(Instance).Single(c => c.GetParameters().Length == 6);
         var importSet = Delegate.CreateDelegate(ctor.GetParameters()[5].ParameterType, this, GetType().GetMethod("ImportSet"));
         return ctor.Invoke(new object[] {
             new Func<string, string, string>((path, name) => { throw new Exception("Unexpected single-panel import"); }),
             new Action<string, bool>(Status), new Func<string>(Capture), new Func<string>(() => token),
-            new Func<string, string, Dictionary<string, object>, string, CancellationToken, Task>(Predict), importSet });
+            predict ?? new Func<string, string, Dictionary<string, object>, string, CancellationToken, Task>(Predict), importSet });
+    }
+
+    public const string Gemini = "google/gemini-2.5-flash", Gpt = "openai/gpt-5-mini", Claude = "anthropic/claude-sonnet-4.6";
+
+    public static void SelectAnalysis(ComboBox selector, string model)
+    {
+        string label = model == Gemini ? "gemini" : model == Gpt ? "gpt" : "claude";
+        selector.SelectedItem = selector.Items.Cast<object>().Single(x => x.ToString().IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    public static void CheckAnalysisRequest(string model, Dictionary<string, object> input, int budget, string promptMarker)
+    {
+        string[] fields;
+        if (model == Gemini) fields = new[] { "images", "max_output_tokens", "prompt", "temperature", "thinking_budget" };
+        else if (model == Gpt) fields = new[] { "image_input", "max_completion_tokens", "prompt", "reasoning_effort" };
+        else if (model == Claude) fields = new[] { "image", "max_tokens", "prompt", "max_image_resolution" };
+        else throw new Exception("Unexpected reference analyser: " + model);
+        if (!new HashSet<string>(input.Keys).SetEquals(fields))
+            throw new Exception("Unexpected input fields for " + model + ": " + String.Join(", ", input.Keys));
+        if ((int)input[fields[1]] != budget || !((string)input["prompt"]).Contains(promptMarker))
+            throw new Exception("Wrong budget or detail prompt: " + model);
+        if ((model == Gemini && ((int)input["temperature"] != 0 || (int)input["thinking_budget"] != 0)) ||
+            (model == Gpt && (string)input["reasoning_effort"] != "minimal") ||
+            (model == Claude && Convert.ToDouble(input["max_image_resolution"]) != 2.0))
+            throw new Exception("Analysis provider parameters changed: " + model);
+        var images = model == Claude ? new[] { (string)input["image"] } : input[fields[0]] as string[];
+        if (images == null || images.Length != 1 || !images[0].StartsWith("data:image/"))
+            throw new Exception("Missing multimodal reference for " + model);
+        using (var stream = new MemoryStream(Convert.FromBase64String(images[0].Substring(images[0].IndexOf(',') + 1))))
+        {
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+            if (frame.PixelWidth != 512 || frame.PixelHeight != 512) throw new Exception("Reference dimensions changed");
+        }
+    }
+
+    private void SingleAnalysis(int index, string filename, string promptMarker, string expectedModel)
+    {
+        token = "offline-test-token";
+        int requests = 0;
+        bool verified = false;
+        object tab = Tab((model, key, input, output, cancellation) =>
+        {
+            requests++;
+            Check(model == expectedModel, "Selected model did not reach single analysis");
+            CheckAnalysisRequest(model, input, 1024, promptMarker);
+            Check(Path.GetFileName(output) == filename, "Single analysis needs a text output");
+            verified = true;
+            throw new OperationCanceledException("Stop after inspecting the offline analysis request");
+        });
+        ((ComboBox)Field(tab, "_part")).SelectedIndex = index;
+        SelectAnalysis((ComboBox)Field(tab, "_analysisModel"), expectedModel);
+        Text(tab, "_width").Text = "70";
+        Text(tab, "_height").Text = "50";
+        Invoke(tab, "Start");
+        Check(verified && requests == 1, "Single analysis failed for " + filename + ": " + lastError);
+        object job = Field(tab, "_job");
+        CheckSavedModel(job, expectedModel);
+        string directory = (string)job.GetType().GetField("Directory").GetValue(job);
+        string previous = expectedModel;
+        // A 410 response leaves a local submission receipt but no accepted prediction.
+        File.WriteAllText(Path.Combine(directory, filename + ".submission.json"), new JavaScriptSerializer().Serialize(new { Model = previous }));
+        expectedModel = Gemini;
+        verified = false;
+        SelectAnalysis((ComboBox)Field(tab, "_analysisModel"), expectedModel);
+        Invoke(tab, "Resume");
+        Check(verified && requests == 2, "Unsubmitted analysis could not switch provider on Resume: " + lastError);
+        CheckSavedModel(job, Gemini);
+        // Once submission is acknowledged the receipt pins its original provider.
+        File.WriteAllText(Path.Combine(directory, filename + ".submitted"), "sent");
+        expectedModel = previous;
+        verified = false;
+        Invoke(tab, "Resume");
+        Check(verified && requests == 3, "Resume changed provider for an already submitted analysis: " + lastError);
+        CheckSavedModel(job, previous);
+    }
+
+    public static void CheckSavedModel(object job, string expectedModel)
+    {
+        string file = (string)job.GetType().GetProperty("MetadataPath").GetValue(job, null);
+        var metadata = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        if (!metadata.ContainsKey("analysis_model") || (string)metadata["analysis_model"] != expectedModel)
+            throw new Exception("Saved job lost selected analyser " + expectedModel);
+    }
+
+    private void Standalone(Assembly assembly, int part, string model, string filename, string promptMarker)
+    {
+        Type type = assembly.GetType("VanyaTools.Native.SublimationTab", true);
+        Type captureType = assembly.GetType("VanyaTools.Native.SublimationCapture", true);
+        object capture = Activator.CreateInstance(captureType, true);
+        captureType.GetField("Path", Instance).SetValue(capture, fixture);
+        var ctor = type.GetConstructors().Single();
+        Delegate getCapture = Expression.Lambda(ctor.GetParameters()[2].ParameterType, Expression.Constant(capture, captureType)).Compile();
+        object tab = ctor.Invoke(new object[] { null, new Action<string, bool>(Status), getCapture, new Func<string>(() => token) });
+        SelectAnalysis((ComboBox)Field(tab, "_analysisModel"), model);
+        ((ComboBox)Field(tab, "_part")).SelectedIndex = part;
+        Text(tab, "_width").Text = "70";
+        Text(tab, "_height").Text = "50";
+        int verified = 0;
+        Func<string, string, Dictionary<string, object>, string, CancellationToken, Task> predict = (actual, key, input, output, ct) =>
+        {
+            Check(actual == model && Path.GetFileName(output) == filename, "Wrong standalone model or output");
+            CheckAnalysisRequest(actual, input, 1024, promptMarker);
+            verified++;
+            throw new OperationCanceledException("Synthetic analysis interrupted before generation");
+        };
+        type.GetProperty("PredictionOverride", Instance).SetValue(tab, predict, null);
+        Invoke(tab, "Start");
+        Check(verified == 1, "Standalone Start did not reach analysis: " + lastError);
+        object job = Field(tab, "_job");
+        CheckSavedModel(job, model);
+        object reopened = ctor.Invoke(new object[] { null, new Action<string, bool>(Status), getCapture, new Func<string>(() => token) });
+        type.GetProperty("PredictionOverride", Instance).SetValue(reopened, predict, null);
+        Check((string)Field(reopened, "_job").GetType().GetField("Directory").GetValue(Field(reopened, "_job")) ==
+            (string)job.GetType().GetField("Directory").GetValue(job), "Another standalone job restored");
+        Invoke(reopened, "Resume");
+        Check(verified == 2, "Standalone Resume lost the persisted model: " + lastError);
+
+        string file = (string)job.GetType().GetProperty("MetadataPath").GetValue(job, null);
+        string directory = Path.GetDirectoryName(file);
+        File.WriteAllText(Path.Combine(directory, "analysis.txt"), "Previously completed reference analysis");
+        if (filename != "analysis.txt") File.Copy(fixture, Path.Combine(directory, "sleeve-reference.png"));
+        bool reused = false;
+        Func<string, string, Dictionary<string, object>, string, CancellationToken, Task> cached = (actual, key, input, output, ct) =>
+        {
+            reused = Path.GetFileName(output) == "generated.png" && actual.Contains("flux");
+            throw new OperationCanceledException("Synthetic stop at downstream image generation");
+        };
+        type.GetProperty("PredictionOverride", Instance).SetValue(reopened, cached, null);
+        Invoke(reopened, "Resume");
+        Check(reused, "Ready standalone analyser output was billed again: " + lastError);
+
+        var serializer = new JavaScriptSerializer();
+        var data = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+        data.Remove("analysis_model");
+        File.WriteAllText(file, serializer.Serialize(data));
+        type.GetMethod("ReadMetadata", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { job });
+        Check((string)job.GetType().GetField("AnalysisModelId").GetValue(job) == Gemini, "Legacy metadata did not select default Gemini");
     }
 
     private void Invoke(object tab, string method)
     {
-        var task = (Task)tabType.GetMethod(method, Instance).Invoke(tab, null);
+        var task = (Task)tab.GetType().GetMethod(method, Instance).Invoke(tab, null);
         if (!task.IsCompleted)
         {
             var frame = new DispatcherFrame();
@@ -155,6 +298,8 @@ public sealed class SublimationKitChecks
         calls[output] = calls.ContainsKey(output) ? calls[output] + 1 : 1;
         if (output.EndsWith("set-analysis.txt"))
         {
+            Check(model == Gemini, "Unexpected default kit analyser");
+            CheckAnalysisRequest(model, input, 4096, "left-sleeve");
             analysisCalls++; File.WriteAllText(output, Response(missingBack, false));
             return Task.FromResult(true);
         }
