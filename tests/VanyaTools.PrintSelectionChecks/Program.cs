@@ -13,7 +13,7 @@ internal static class Program
     { try {work();} catch(InvalidOperationException) {_checks++;return;} throw new Exception(message); }
     private static int Main()
     {
-        try { Geometry();NativeAdapter();PageAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();PowerClipRenderChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
+        try { Geometry();NativeAdapter();EditableCopy();PageAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();PowerClipRenderChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
     private static void Geometry()
@@ -78,6 +78,27 @@ internal static class Program
         var focused=new FakePrintShape(2,7,30,40){Color="focused-child"};
         using(var workspace=PrintSelectionWorkspace.Create(focusedApp,focusedApp.Source,focusedApp.Source.ActivePage,new FakePrintRange(focusedApp,new[]{focused}),2))
             Check(focusedApp.Output.ActiveLayer.Range.Items.Single().Color=="focused-child","Native copy used the global selection instead of the exact range");
+    }
+    private static void EditableCopy()
+    {
+        foreach(bool cut in new[]{false,true})
+        {
+            var app=new FakePrintApp();CorelClipboardTransfer.App=app;
+            var original=new FakePrintShape(13,17,30,40){Type=5};
+            using(var workspace=PrintSelectionWorkspace.Create(app,app.Source,app.Source.ActivePage,
+                new FakePrintRange(app,new[]{original}),2,sortCutContours:cut,editableCopy:!cut))
+            {
+                Check(!app.LastNativeCopyWasTemporary,"Technical print preparation used SDK temporary document");
+                Check(app.Output.ActivePage.CreateLayer("technical plate")!=null,"Owned technical copy cannot create layers");
+                Check(!original.Deleted&&original.Left==13&&original.Bottom==17,"Editable copy changed original artwork");
+                Check(app.ClipboardReads==0&&app.ClipboardWrites==0,"Editable copy accessed the shared clipboard");
+            }
+            Check(app.Output.Closed&&app.Current==app.Source,"Editable copy not closed/source not restored");
+        }
+        var render=new FakePrintApp();CorelClipboardTransfer.App=render;
+        using(var workspace=PrintSelectionWorkspace.Create(render,render.Source,render.Source.ActivePage,
+            new FakePrintRange(render,new[]{new FakePrintShape(0,0,10,10)})))
+            Reject(()=>render.Output.ActivePage.CreateLayer("unsafe"),"Fixture must reject layer edits in SDK temporary document");
     }
     private static void PageAdapter()
     {
@@ -202,6 +223,7 @@ public sealed class FakePrintRange:IEnumerable
         if(_app.Failure=="CloneSource")return _app.Source;
         if(_app.Failure=="CloneFail")throw new InvalidOperationException("Synthetic native copy failure");
         var output=_app.CreateDocument();
+        output.SdkTemporary=temporary;
         output.ActiveLayer.Range=new FakePrintRange(_app,Items.Select(s=>s.Copy()));
         if(_app.Failure=="CloneScale")output.ActiveLayer.Range.Items[0].Width+=1;
         if(_app.Failure=="CloneExtra")output.ActiveLayer.Range.Items.Add(new FakePrintShape(0,0,10,10));
@@ -243,6 +265,7 @@ public sealed class FakePrintPage
         return new FakePrintRange(_doc.App,_doc.ActiveLayer.Range.Items.Concat(Master.Range.Items));
     }}
     public IEnumerable<FakePrintLayer> Layers=>new[]{_doc.ActiveLayer};
+    public FakePrintLayer CreateLayer(string name){if(_doc.SdkTemporary)throw new InvalidOperationException("SDK temporary document cannot create layers");return new FakePrintLayer(_doc.App);}
     public void SetSize(double width,double height)
     {
         SizeWidth=width+(_doc.App.Failure=="PageSize"?1:0);SizeHeight=height;LeftX=17-width/2;BottomY=-31-height*.2;
@@ -254,7 +277,7 @@ public sealed class FakePrintPage
 public sealed class FakePrintDocument
 {
     public readonly FakePrintApp App;public int Unit,Activations,Groups,SelectionClears;public string ColorContext="native-test-profile";
-    public bool Dirty=true,Closed;public FakePrintPage ActivePage;public FakePrintLayer ActiveLayer;
+    public bool Dirty=true,Closed,SdkTemporary;public FakePrintPage ActivePage;public FakePrintLayer ActiveLayer;
     public FakePrintDocument(FakePrintApp app) {App=app;ActivePage=new FakePrintPage(this);ActiveLayer=new FakePrintLayer(app);}
     public void AssignColorContext(object value)=>ColorContext=(string)value;public void Activate(){Activations++;App.Current=this;}public void Close()=>Closed=true;
     public void BeginCommandGroup(string caption){Groups++;}public void EndCommandGroup(){Groups--;}

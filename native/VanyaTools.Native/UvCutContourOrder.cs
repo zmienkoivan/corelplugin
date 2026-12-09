@@ -33,6 +33,7 @@ namespace VanyaTools.Native
             if (candidates.Count == 0) return 0;
 
             phase.Restart();
+            Log.Info("Yellow UV CUT layer creation started; owned editable export copy.");
             dynamic target = page.CreateLayer("Vanya · CUT · сверху вниз");
             target.Visible = true; target.Printable = true; target.Editable = true;
             dynamic batch = ((dynamic)application).CreateShapeRange();

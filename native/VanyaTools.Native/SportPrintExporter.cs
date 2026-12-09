@@ -119,7 +119,7 @@ namespace VanyaTools.Native
                     app.Optimization = true;
                     selectionWorkspace = PrintSelectionWorkspace.Create((object)app, (object)document, (object)page, (object)selection,
                         selectionMarginMm, sortCutContours,
-                        renderPowerClips: sub, renderDpi: dpi);
+                        renderPowerClips: sub, renderDpi: dpi, editableCopy: !sub);
                     publisher = selectionWorkspace.Document;
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;

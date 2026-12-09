@@ -34,6 +34,7 @@ namespace VanyaTools.Native
                 timing.Restart();
                 var selected = plates.Where(p => p.Ink == ink).ToArray();
                 if (selected.Length == 0) continue;
+                Log.Info("Print spot layer creation started: ink=" + ink + ".");
                 dynamic target = ((dynamic)exportPage).CreateLayer("Vanya · " + ink + " · печать");
                 target.Visible = true; target.Printable = true; target.Editable = true;
                 if (!Convert.ToBoolean(target.Visible) || !Convert.ToBoolean(target.Printable))

@@ -28,7 +28,7 @@ namespace VanyaTools.Native
 
         internal static PrintSelectionWorkspace Create(object application, object source, object page, object selection,
             double safetyMarginMm = 0, bool sortCutContours = false, bool renderPowerClips = false, int renderDpi = 300,
-            PrintExportBounds pageFrame = null, object restoreSelection = null)
+            PrintExportBounds pageFrame = null, object restoreSelection = null, bool editableCopy = false)
         {
             var phase = Stopwatch.StartNew();
             Log.Info("Print selection preparation started.");
@@ -54,16 +54,18 @@ namespace VanyaTools.Native
                 Log.Info("Print selection source preparation: elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
                 // This is the real native range, including focused children,
-                // not its enclosing group or the current page. Request an SDK
-                // temporary document; do not activate or select objects in it.
-                var native = PrintNativeCopy.Create(source, printRange);
+                // not its enclosing group or the current page. Layer creation
+                // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
+                // temporary/rendering variant. Both copies are owned and closed.
+                bool temporary = !editableCopy && !sortCutContours;
+                var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
                 dynamic targetPage = native.Page, copied = native.Shapes;
                 workspace.Page = native.Page;
                 PrintExportBounds pasted = ReadBounds((object)copied);
                 PrintExportBounds.RequireSameSize(workspace.Bounds.Width, workspace.Bounds.Height,
                     pasted.Width, pasted.Height, "После переноса выделения");
-                Log.Info("Print selection native range copy: clipboard=false, temporary=true, elapsed_ms=" + phase.ElapsedMilliseconds);
+                Log.Info("Print selection native range copy: clipboard=false, temporary=" + temporary + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
                 targetPage.SetSize(workspace.PageWidthMm, workspace.PageHeightMm);
                 // Resizing a Corel page can move its origin and its objects.
@@ -88,8 +90,9 @@ namespace VanyaTools.Native
                     throw PlacementError(expected, placed, "Не удалось совместить выделение с границами временной страницы");
                 if (pageFrame == null) PrintExportBounds.RequireInsidePage(placed, pageLeft, pageBottom,
                     workspace.PageWidthMm, workspace.PageHeightMm, safetyMarginMm);
-                // PublishRange=current page does not need a UI selection in
-                // the owned temporary document. Keep the user's view active.
+                // PublishRange=current page needs no selection in the owned
+                // copy. Dispose restores the source after a full SDK copy,
+                // which Corel may activate while creating it.
                 Log.Info("Print selection transferred: objects=" + Convert.ToInt32(copied.Count) + ", " +
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +

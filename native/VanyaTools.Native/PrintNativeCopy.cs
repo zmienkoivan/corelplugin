@@ -3,15 +3,15 @@ using System;
 namespace VanyaTools.Native
 {
     // Both queue PDFs and film PDFs must be independent of the shared Windows
-    // clipboard. The SDK creates a native temporary document from the explicit
-    // shape range; the caller owns closing the returned document.
+    // clipboard. The SDK creates an owned document from the explicit range;
+    // technical plate preparation requires a full document with editable layers.
     internal sealed class PrintNativeCopy
     {
         internal object Document { get; private set; }
         internal object Page { get; private set; }
         internal object Shapes { get; private set; }
 
-        internal static PrintNativeCopy Create(object source, object range)
+        internal static PrintNativeCopy Create(object source, object range, bool temporaryDocument = true)
         {
             int count = Convert.ToInt32(((dynamic)range).Count);
             if (count <= 0) throw new InvalidOperationException("В выделении для печати нет объектов. PDF не отправлен.");
@@ -23,7 +23,11 @@ namespace VanyaTools.Native
             var result = new PrintNativeCopy();
             try
             {
-                dynamic output = ((dynamic)range).CreateDocumentFrom(true);
+                // SDK temporary documents are suitable for render-only export,
+                // but creating/managing layers in them can fault inside Corel.
+                // Request an ordinary owned copy before any UV/CUT layer edits.
+                Log.Info("Print native copy requested: objects=" + count + ", temporary=" + temporaryDocument + ", clipboard=false.");
+                dynamic output = ((dynamic)range).CreateDocumentFrom(temporaryDocument);
                 if (output == null || Object.Equals((object)output, source))
                     throw new InvalidOperationException("Corel не создал отдельную копию выделения для печати. PDF не отправлен.");
                 result.Document = (object)output;
