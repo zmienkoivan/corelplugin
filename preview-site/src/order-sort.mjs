@@ -20,6 +20,9 @@ export function loadOrderSort(storage){
 export const orderSortMode=preference=>preference.field==='due'?`due-${preference.due}`:`created-${preference.created}`;
 
 export function compareOrders(a, b, sortOrder = 'created-new', filter = 'all') {
+  if (filter === 'express') {
+    return timestamp(b.completedAt) - timestamp(a.completedAt) || b.id - a.id;
+  }
   if (filter === 'all') {
     const completedGroup = Number(a.state === 'done') - Number(b.state === 'done');
     if (completedGroup) return completedGroup;

@@ -835,14 +835,14 @@ export default function Orders({ labelToken }) {
             <span className={`sync-indicator ${syncError ? 'offline' : ''}`} role="status" title={syncError ? 'Нет связи · повторяем' : lastSync ? `Обновлено ${lastSync.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : 'Подключение…'}><i /><span className={syncError ? '' : 'sr-only'}>{syncError ? 'Нет связи' : lastSync ? 'Соединение установлено' : 'Подключение…'}</span></span>
           </div>
             <div className="sidebar-tools">
-              <button className="button sort-date-button active" aria-label="Сортировка по дате"
-                title={sortPreference.field==='due'?'По сроку сдачи · нажмите для даты добавления':'По дате добавления · нажмите для срока сдачи'}
+              <button className="button sort-date-button active" aria-label={filter==='express'?'Сортировка по времени готовности':'Сортировка по дате'} disabled={filter==='express'}
+                title={filter==='express'?'По времени готовности · последние выполненные сверху':sortPreference.field==='due'?'По сроку сдачи · нажмите для даты добавления':'По дате добавления · нажмите для срока сдачи'}
                 onClick={changeSortField}>
-                <span>{sortPreference.field==='due'?'Срок':sortPreference.created==='new'?'Новые':'Старые'}</span>
+                <span>{filter==='express'?'Готово':sortPreference.field==='due'?'Срок':sortPreference.created==='new'?'Новые':'Старые'}</span>
               </button>
-              <button className="button sort-direction-button" aria-label={`Направление сортировки: ${sortLabels[sortOrder].toLocaleLowerCase('ru-RU')}`}
-                title={`${sortLabels[sortOrder]} · нажмите для обратного порядка`} data-direction={sortAscending?'asc':'desc'} onClick={reverseSort}>
-                {sortAscending?<ArrowUpIcon size={23}/>:<ArrowDownIcon size={23}/>}
+              <button className="button sort-direction-button" aria-label={`Направление сортировки: ${filter==='express'?'последние выполненные сверху':sortLabels[sortOrder].toLocaleLowerCase('ru-RU')}`} disabled={filter==='express'}
+                title={filter==='express'?'Последние выполненные сверху':`${sortLabels[sortOrder]} · нажмите для обратного порядка`} data-direction={filter==='express'?'desc':sortAscending?'asc':'desc'} onClick={reverseSort}>
+                {filter!=='express'&&sortAscending?<ArrowUpIcon size={23}/>:<ArrowDownIcon size={23}/>}
               </button>
               <button className="button" disabled={busy || !key} onClick={() => run(() => refresh(), { action: 'refresh' })} aria-label="Обновить список" aria-busy={busyAction?.action === 'refresh'} data-loading={busyAction?.action === 'refresh' ? 'true' : undefined}>{busyAction?.action === 'refresh' ? <ButtonProgress /> : <ArrowClockwiseIcon size={25} />}</button>
               <button className="button" onClick={() => setSettingsOpen(value => !value)} aria-label="Подключение" aria-expanded={settingsOpen}><GearSixIcon size={25} /></button></div></div>
