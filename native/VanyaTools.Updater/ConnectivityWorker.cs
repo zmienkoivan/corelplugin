@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Web.Script.Serialization;
+using VanyaTools.Printing;
 
 namespace VanyaTools.Updater
 {
@@ -11,13 +12,19 @@ namespace VanyaTools.Updater
     {
         internal static int Run()
         {
+            Console.OutputEncoding = new UTF8Encoding(false);
             var serializer = new JavaScriptSerializer();
             var reply = new Dictionary<string, object>();
             string service = "Replicate";
             try
             {
+                string input;
+                // Base64 is ASCII; accept a UTF-8 BOM from redirected writers
+                // independently of this process's Windows console code page.
+                using (var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false), true))
+                    input = reader.ReadToEnd().Trim().TrimStart('\uFEFF');
                 var job = serializer.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(
-                    Convert.FromBase64String(Console.In.ReadToEnd().Trim())));
+                    Convert.FromBase64String(input)));
                 string action = Value(job, "action");
                 if (action == "update-release")
                 {
@@ -37,6 +44,13 @@ namespace VanyaTools.Updater
                         reply["Available"] = response.StatusCode == HttpStatusCode.OK;
                         reply["Message"] = "Replicate: связь с API и ключ работают";
                     }
+                }
+                else if (action == "deliver-print-job")
+                {
+                    var completed = PrintDeliveryOutbox.Deliver(Value(job, "manifest"),
+                        message => Console.Error.WriteLine("PROGRESS:" + message));
+                    reply["Path"] = PrintDeliveryOutbox.Target(completed); reply["Bytes"] = completed.Bytes;
+                    reply["Available"] = true; reply["Message"] = "PDF отправлен в папку печати";
                 }
                 else if (action == "folder" || action == "deliver")
                 {

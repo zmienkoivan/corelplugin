@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -7,6 +10,7 @@ using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using VanyaTools.Printing;
 
 namespace VanyaTools.Native
 {
@@ -21,6 +25,10 @@ namespace VanyaTools.Native
         private readonly TextBlock _result;
         private readonly ComboBox _quality;
         private readonly List<SubRasterControls> _subRasterControls = new List<SubRasterControls>();
+        private readonly List<StackPanel> _pendingPanels = new List<StackPanel>();
+        private readonly List<Button> _retryButtons = new List<Button>();
+        private string _pendingManifest, _pendingState;
+        private bool _pendingInitialized;
         private sealed class SubRasterControls
         {
             internal CheckBox Enabled;
@@ -46,6 +54,7 @@ namespace VanyaTools.Native
             };
             _panel.Children.Add(_quality);
             _panel.Children.Add(CreateSubRasterControls());
+            _panel.Children.Add(CreatePendingControls());
             AddJob(0, "Экспортировать PDF для печати", null);
             DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
@@ -61,6 +70,7 @@ namespace VanyaTools.Native
             quick.Children.Add(CreateJobButton(0, "Сублимация", Color.FromRgb(88, 101, 116), true));
             _quickPanel.Children.Add(quick);
             _quickPanel.Children.Add(CreateSubRasterControls());
+            _quickPanel.Children.Add(CreatePendingControls());
             _result = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             _panel.Children.Add(_result);
             _settings.Changed += Refresh; Refresh();
@@ -71,6 +81,79 @@ namespace VanyaTools.Native
             _quickPanel.Loaded += (_, __) => { _quickLoaded = true; UpdateSelectionWatch(); };
             _quickPanel.Unloaded += (_, __) => { _quickLoaded = false; UpdateSelectionWatch(); };
             _quickPanel.IsVisibleChanged += (_, __) => UpdateSelectionWatch();
+            Loaded += (_, __) => InitializePending();
+            _quickPanel.Loaded += (_, __) => InitializePending();
+        }
+
+        private FrameworkElement CreatePendingControls()
+        {
+            var panel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 3, 0, 5) };
+            var retry = new Button { Content = "Повторить отправку готового PDF", MinHeight = 28,
+                ToolTip = "Передаёт сохранённый PDF. Исходный макет повторно не обрабатывается." };
+            retry.Click += (_, __) => RetryDelivery();
+            var folder = new Button { Content = "Папка сохранённого PDF", MinHeight = 26, Margin = new Thickness(0, 2, 0, 0) };
+            folder.Click += (_, __) => Safe(() => {
+                if (_pendingManifest != null) Process.Start(new ProcessStartInfo(Path.GetDirectoryName(_pendingManifest)) { UseShellExecute = true });
+            });
+            panel.Children.Add(retry); panel.Children.Add(folder);
+            _pendingPanels.Add(panel); _retryButtons.Add(retry);
+            return panel;
+        }
+
+        private async void InitializePending()
+        {
+            if (_pendingInitialized) return;
+            _pendingInitialized = true;
+            await RefreshPending();
+        }
+
+        private async Task RefreshPending()
+        {
+            try
+            {
+                string path = await Task.Run(() => PrintDeliveryOutbox.LatestPending(PrintDeliveryOutbox.Root));
+                PrintDeliveryJob job = path == null ? null : await Task.Run(() => PrintDeliveryOutbox.Load(path));
+                _pendingManifest = path; _pendingState = job?.State;
+                foreach (var panel in _pendingPanels) panel.Visibility = path == null ? Visibility.Collapsed : Visibility.Visible;
+                foreach (var button in _retryButtons)
+                {
+                    button.Content = _pendingState == PrintDeliveryOutbox.Publishing ?
+                        "Проверить результат отправки PDF" : "Повторить отправку готового PDF";
+                    if (job != null) button.ToolTip = job.Name + "\n" + job.Folder + "\n" +
+                        (_pendingState == PrintDeliveryOutbox.Publishing ? "Проверяет результат без повторной печати. Если очередь уже забрала PDF, проверьте её вручную." :
+                        "Передаёт сохранённый PDF. Исходный макет повторно не обрабатывается.");
+                }
+            }
+            catch (Exception error) { Log.Error("Could not read saved print jobs.", error); }
+        }
+
+        private void ReportProgress(string message)
+        {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(() => ReportProgress(message))); return; }
+            _result.Text = message; _status(message, false);
+        }
+
+        private void ShowResult(SportPrintExporter.Result result)
+        {
+            string text = "PDF 1:1 · " + result.WidthMm.ToString("0.##") + "×" + result.HeightMm.ToString("0.##") +
+                " мм · " + (result.Bytes / 1048576.0).ToString("0.##") + " МБ\n" + result.Path;
+            if (result.SortedCutContours > 0) text += "\nCUT: " + result.SortedCutContours + " контуров · сверху вниз змейкой.";
+            if (!String.IsNullOrEmpty(result.Warning)) text += "\n" + result.Warning;
+            _result.Text = text; _status("PDF отправлен в папку: " + result.Path, !String.IsNullOrEmpty(result.Warning));
+        }
+
+        private async void RetryDelivery()
+        {
+            if (_busy || _pendingManifest == null) return;
+            _busy = true; _panel.IsEnabled = false; _quickPanel.IsEnabled = false;
+            string manifest = _pendingManifest;
+            try { ShowResult(await PrintJobExporter.DeliverPrepared(manifest, ReportProgress)); }
+            catch (Exception error) { Log.Error("Saved print PDF delivery failed.", error); _result.Text = error.Message; _status(error.Message, true); }
+            finally
+            {
+                await RefreshPending(); _panel.IsEnabled = true; _quickPanel.IsEnabled = true;
+                _busy = false; UpdateAvailability();
+            }
         }
 
         private static TextBlock Title(string text) => new TextBlock { Text = text, FontSize = 14,
@@ -247,21 +330,20 @@ namespace VanyaTools.Native
             try
             {
                 string folder = PrintExportSettings.NormalizeFolder(_settings.Folder(index));
-                _status("Готовлю PDF для печати…", false);
+                ReportProgress("Подготавливаю рисунок и PDF в Corel…");
+                // Paint the phase before the synchronous native PDF publisher.
+                // Corel COM remains on its original dispatcher thread.
+                await Dispatcher.Yield(DispatcherPriority.Background);
                 var result = await PrintJobExporter.Export(folder, _settings.PrintDpi == 150 ? 150 : 300, index,
                     _settings.IccFor(index), question => MessageBox.Show(question,
                         "Сублимация · печать активного листа", MessageBoxButton.YesNo, MessageBoxImage.Question,
                         MessageBoxResult.No) == MessageBoxResult.Yes,
-                    subRaster: index == 0 ? _settings.SubRasterFor() : null);
-                string text = "PDF 1:1 · " + result.WidthMm.ToString("0.##") + "×" + result.HeightMm.ToString("0.##") +
-                    " мм · " + (result.Bytes / 1048576.0).ToString("0.##") + " МБ\n" + result.Path;
-                if (result.SortedCutContours > 0) text += "\nCUT: " + result.SortedCutContours + " контуров · сверху вниз змейкой.";
-                if (!String.IsNullOrEmpty(result.Warning)) text += "\n" + result.Warning;
-                _result.Text = text; _status("PDF отправлен в папку: " + result.Path, !String.IsNullOrEmpty(result.Warning));
+                    subRaster: index == 0 ? _settings.SubRasterFor() : null, progress: ReportProgress);
+                ShowResult(result);
             }
             catch (OperationCanceledException) { _result.Text = "Печать активного листа отменена."; _status(_result.Text, false); }
             catch (Exception error) { Log.Error("Print PDF export failed.", error); _result.Text = error.Message; _status(error.Message, true); }
-            finally { _panel.IsEnabled = true; _quickPanel.IsEnabled = true; _busy = false; UpdateAvailability(); }
+            finally { await RefreshPending(); _panel.IsEnabled = true; _quickPanel.IsEnabled = true; _busy = false; UpdateAvailability(); }
         }
 
         private void Safe(Action action)

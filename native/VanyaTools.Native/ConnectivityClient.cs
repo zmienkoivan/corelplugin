@@ -27,6 +27,10 @@ namespace VanyaTools.Native
         internal static Task<ConnectionStatus> Deliver(string source, string folder) =>
             Task.Run(() => Run(new { action = "deliver", source, folder }, 120000));
 
+        internal static Task<ConnectionStatus> DeliverPrepared(string manifest, Action<string> progress = null) =>
+            Task.Run(() => Run(new { action = "deliver-print-job", manifest }, 120000, new Version(1, 2, 103), progress,
+                "Папка печати не ответила за 2 минуты. Готовый PDF сохранён. Проверьте результат отправки."));
+
         internal static async Task<string> LatestRelease()
         {
             ConnectionStatus response = await Task.Run(() => Run(new { action = "update-release" }, 8000,
@@ -43,7 +47,8 @@ namespace VanyaTools.Native
             return response.Data;
         }
 
-        private static ConnectionStatus Run(object job, int timeout, Version minimumVersion = null)
+        private static ConnectionStatus Run(object job, int timeout, Version minimumVersion = null, Action<string> progress = null,
+            string timeoutMessage = null)
         {
             try
             {
@@ -61,16 +66,26 @@ namespace VanyaTools.Native
                 using (var process = Process.Start(start))
                 {
                     if (process == null) throw new IOException("Не удалось запустить сетевой помощник.");
-                    Task<string> output = process.StandardOutput.ReadToEndAsync(), errors = process.StandardError.ReadToEndAsync();
+                    Task<string> output = process.StandardOutput.ReadToEndAsync();
+                    if (progress == null) process.StandardError.ReadToEndAsync();
+                    else
+                    {
+                        process.ErrorDataReceived += (_, e) => {
+                            if (e.Data == null || !e.Data.StartsWith("PROGRESS:", StringComparison.Ordinal)) return;
+                            try { progress(e.Data.Substring(9)); } catch { }
+                        };
+                        process.BeginErrorReadLine();
+                    }
                     process.StandardInput.Write(Convert.ToBase64String(Encoding.UTF8.GetBytes(serializer.Serialize(job))));
                     process.StandardInput.Close();
                     if (!process.WaitForExit(timeout))
                     {
-                        try { process.Kill(); } catch { }
-                        throw new TimeoutException(timeout > 10000 ?
+                        try { process.Kill(); process.WaitForExit(3000); } catch { }
+                        throw new TimeoutException(timeoutMessage ?? (timeout > 10000 ?
                             "Передача PDF не завершилась за 2 минуты. Проверьте очередь перед повторной отправкой." :
-                            "Проверка подключения не завершилась за 8 секунд.");
+                            "Проверка подключения не завершилась за 8 секунд."));
                     }
+                    if (progress != null) process.WaitForExit(); // Drain the final progress event after exit.
                     if (!output.Wait(1000)) throw new IOException("Помощник не завершил ответ.");
                     return serializer.Deserialize<ConnectionStatus>(Encoding.UTF8.GetString(Convert.FromBase64String(output.Result.Trim())))
                         ?? new ConnectionStatus { Message = "Помощник вернул пустой ответ" };

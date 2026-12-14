@@ -9,10 +9,17 @@ using VanyaTools.Printing;
 
 namespace VanyaTools.Native
 {
+    internal sealed class PrintDeliveryException : IOException
+    {
+        internal string Manifest { get; }
+        internal PrintDeliveryException(string manifest, string message) : base(message) { Manifest = manifest; }
+    }
+
     internal static class PrintJobExporter
     {
         internal static async Task<SportPrintExporter.Result> Export(string folder, int dpi, int button,
-            PrintIccOptions options, Func<string, bool> confirmPage, SubPrintRasterOptions subRaster = null)
+            PrintIccOptions options, Func<string, bool> confirmPage, SubPrintRasterOptions subRaster = null,
+            Action<string> progress = null)
         {
             folder = PrintExportSettings.NormalizeFolder(folder);
             if (String.IsNullOrWhiteSpace(folder)) throw new InvalidOperationException("Укажите папку этой кнопки в настройках печати.");
@@ -35,10 +42,15 @@ namespace VanyaTools.Native
                     Log.Info("Print job " + job + ": phase=" + phaseName + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                     phaseName = next; phase.Restart();
                     Log.Info("Print job " + job + ": starting phase=" + phaseName);
+                    string message = next == "PDF validation and ICC" ? "Corel завершил подготовку. Проверяю PDF…" :
+                        next == "local ready copy" ? "Сохраняю готовый PDF на этом ПК…" :
+                        next == "hot folder delivery" ? "PDF готов. Передаю в папку печати…" : null;
+                    if (message != null) progress?.Invoke(message);
                 }
                 try
                 {
                     Directory.CreateDirectory(workspace);
+                    progress?.Invoke("Подготавливаю рисунок и PDF в Corel…");
                     // The native publisher restores the source CDR before this
                     // method first yields. All modes prepare locally, so no network
                     // folder operation can block Corel's dispatcher.
@@ -60,13 +72,13 @@ namespace VanyaTools.Native
                     // its helper route copies the original PDF byte-for-byte.
                     await ProcessPdf(result.Path, ready, result.WidthMm, result.HeightMm, options.Mode, profile);
                     Next("local ready copy");
-                    string prepared = ready;
-                    // Keep the exported filename even when the ICC tool used ready.pdf.
-                    string delivery = Path.Combine(workspace, Path.GetFileName(result.Path));
-                    if (prepared != delivery) File.Copy(prepared, delivery, true);
+                    // Copy the validated PDF directly to its durable outbox. Its
+                    // destination name remains the original descriptive name.
+                    string manifest = await Task.Run(() => PrintDeliveryOutbox.Create(PrintDeliveryOutbox.Root, job,
+                        ready, Path.GetFileName(result.Path), folder, result.WidthMm, result.HeightMm,
+                        result.SortedCutContours, result.Warning));
                     Next("hot folder delivery");
-                    ConnectionStatus sent = await ConnectivityClient.Deliver(delivery, folder);
-                    if (!sent.Available) throw new IOException(sent.Message);
+                    SportPrintExporter.Result sent = await DeliverPrepared(manifest, progress);
                     Next("complete");
                     string original = result.Path;
                     result.Path = sent.Path; result.Bytes = sent.Bytes;
@@ -87,6 +99,24 @@ namespace VanyaTools.Native
                         ", last_phase=" + phaseName + ", last_phase_ms=" + phase.ElapsedMilliseconds);
                 }
             }
+        }
+
+        internal static async Task<SportPrintExporter.Result> DeliverPrepared(string manifest, Action<string> progress = null)
+        {
+            progress?.Invoke("Готовый PDF сохранён на этом ПК. Проверяю отправку в папку печати…");
+            ConnectionStatus response = await ConnectivityClient.DeliverPrepared(manifest, progress);
+            // The worker commits its receipt before replying. A lost pipe reply
+            // must not cause another publication, even if the RIP removed the file.
+            PrintDeliveryJob job = await Task.Run(() => PrintDeliveryOutbox.Load(manifest));
+            if (job.State != PrintDeliveryOutbox.Delivered)
+            {
+                string text = job.State == PrintDeliveryOutbox.Publishing ?
+                    "Результат отправки неизвестен: PDF мог быть принят очередью. Проверьте очередь принтера. Автоматический повтор остановлен." :
+                    (response.Message ?? "Не удалось передать PDF в папку печати.");
+                throw new PrintDeliveryException(manifest, text + "\nГотовый PDF сохранён на этом ПК: " + PrintDeliveryOutbox.Payload(manifest));
+            }
+            return new SportPrintExporter.Result { Path = PrintDeliveryOutbox.Target(job), Bytes = job.Bytes,
+                WidthMm = job.WidthMm, HeightMm = job.HeightMm, SortedCutContours = job.SortedCutContours, Warning = job.Warning };
         }
 
         private static async Task ProcessPdf(string input, string output, double width, double height, PrintIccMode mode, string profile)
