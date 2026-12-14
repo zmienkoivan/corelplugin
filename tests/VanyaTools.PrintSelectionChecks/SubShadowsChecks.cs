@@ -12,7 +12,7 @@ internal static class SubShadowsChecks
     private static void Reject(Action action,string label){try{action();}catch(InvalidOperationException){checks++;return;}throw new Exception(label);}
     internal static void Run()
     {
-        IncludeAndDiscover();SeparateShadowOnly();ControlWrapperGuard();Preflight();NativeFailures();
+        IncludeAndDiscover();SeparateShadowOnly();NormalBlend();ControlWrapperGuard();Preflight();NativeFailures();
         Console.WriteLine("SUB shadow-only checks passed: "+checks+". Structural native doubles; no Corel or customer files.");
     }
     private static void IncludeAndDiscover()
@@ -53,6 +53,8 @@ internal static class SubShadowsChecks
             Check(fixture.Scene.Mode==4&&fixture.Scene.Transparent&&!fixture.Scene.Dithered&&fixture.Scene.Dpi==dpi&&fixture.Scene.AntiAliasing==1&&fixture.Scene.Profile&&!fixture.Scene.OverprintBlack,"Wrong native shadow conversion parameters");
             Check(fixture.Scene.MergeAtRender==0&&fixture.Scene.OpacityAtRender==63,"Merge was baked twice or shadow opacity was removed before rasterization");
             Check(bitmap.Transparency.MergeMode==12,"Shadow blend with surrounding vectors was lost");
+            Check(bitmap.Transparency.Type!=0&&bitmap.Transparency.ApplyCalls==1,"Blend restoration did not initialize a Corel object-transparency effect");
+            Check(bitmap.Transparency.Uniform==0&&bitmap.Transparency.Opacity==100&&bitmap.Transparency.UniformAssignments.All(v=>v==0),"Restored blend changed the already baked shadow opacity");
             Near(bitmap.Left,fixture.Shadow.Left,"Shadow x changed");Near(bitmap.Bottom,fixture.Shadow.Bottom,"Shadow y changed");
             Near(bitmap.Width,fixture.Shadow.Width,"Shadow width changed");Near(bitmap.Height,fixture.Shadow.Height,"Shadow height changed");
             Check(bitmap.Anchor==5&&bitmap.Resizes==1,"Pixel-rounded shadow geometry not restored 1:1");
@@ -60,8 +62,19 @@ internal static class SubShadowsChecks
             Check(fixture.Proxy.ForbiddenReads==0,"Preparing shadow queried companion fill/outline/Shapes");
         }
         var multiple=new ShadeFixture();var extra=new ShadeShape(multiple.Scene){Left=80,Bottom=2,Width=10,Height=15};
+        extra.Transparency.Type=1;
         multiple.Effect.Returned.Add(extra);
         Check(SubPrintShadows.Prepare(new ShadeRange(multiple.Control),300)==1&&multiple.Scene.RenderCalls==2,"Multiple separated shadow parts were not rendered independently");
+    }
+    private static void NormalBlend()
+    {
+        var fixture=new ShadeFixture();
+        Check(SubPrintShadows.Prepare(new ShadeRange(fixture.Control),300)==1,"Normal-blend shadow failed");
+        var bitmap=fixture.Scene.Bitmaps.Single();
+        Check(bitmap.Transparency.Type==0&&bitmap.Transparency.ApplyCalls==0&&bitmap.Transparency.MergeSetAttempts==0,"Normal blend tried setting MergeMode on a bitmap without object transparency");
+        Check(bitmap.Bitmap.Transparent&&bitmap.Transparency.Opacity==100,"Normal-blend pixel alpha was changed by an extra object effect");
+        var bare=new ShadeTransparency();
+        Reject(()=>bare.MergeMode=12,"Fixture must reject MergeMode when Corel object transparency is absent");
     }
     private static void ControlWrapperGuard()
     {
@@ -72,7 +85,7 @@ internal static class SubShadowsChecks
             else wrapper.Shapes.Add(fixture.Control);
             fixture.Effect.Returned=new List<ShadeShape>{wrapper};
             Reject(()=>SubPrintShadows.Prepare(new ShadeRange(fixture.Control),300),"Separated wrapper containing the control was rasterized");
-            Check(fixture.Scene.RenderCalls==0&&fixture.Control.RenderCalls==0&&wrapper.Transparency.Assignments.Count==0,"Ownership check happened after raster/blend mutation");
+            Check(fixture.Scene.RenderCalls==0&&fixture.Control.RenderCalls==0&&wrapper.Transparency.MergeSetAttempts==0,"Ownership check happened after raster/blend mutation");
         }
         var missing=new ShadeFixture();missing.Effect.Returned=new List<ShadeShape>{missing.Control};
         Reject(()=>SubPrintShadows.Prepare(new ShadeRange(missing.Control),300),"Separate returning only the control was accepted");
@@ -110,6 +123,7 @@ public sealed class ShadeFixture
         Control=new ShadeShape(Scene){Type=6,Left=10,Bottom=20,Width=30,Height=40};
         Proxy=new ShadeShape(Scene){Type=16,Left=-5.3,Bottom=4.2,Width=50.8,Height=25.4};
         Shadow=new ShadeShape(Scene){Left=Proxy.Left,Bottom=Proxy.Bottom,Width=Proxy.Width,Height=Proxy.Height};
+        Shadow.Transparency.Type=1; // separated mask has an object-transparency effect
         Effect=new ShadeEffect{Type=5,Control=Control,DropShadow=new ShadeDropShadow{ShadowGroup=Proxy},Returned=new List<ShadeShape>{Control,Shadow}};
         Control.Effects.Add(Effect);
     }
@@ -137,8 +151,12 @@ public sealed class ShadeBitmap{public bool Transparent;public ShadeImage Image;
 public sealed class ShadeImage{public double Width,Height;}
 public sealed class ShadeTransparency
 {
-    private int merge;public readonly List<int> Assignments=new List<int>();public double Opacity=100;
-    public int MergeMode{get=>merge;set{merge=value;Assignments.Add(value);}}
+    private int merge,uniform;public int Type,ApplyCalls,MergeSetAttempts;public double Opacity=100;
+    public readonly List<int> Assignments=new List<int>(),UniformAssignments=new List<int>();
+    public int MergeMode{get=>merge;set{MergeSetAttempts++;RequireEffect();merge=value;Assignments.Add(value);}}
+    public int Uniform{get=>uniform;set{RequireEffect();uniform=value;UniformAssignments.Add(value);Opacity=100-value;}}
+    public void ApplyUniformTransparency(int amount){ApplyCalls++;Type=1;Uniform=amount;}
+    private void RequireEffect(){if(Type==0)throw new InvalidOperationException("Corel shape has no object transparency");}
 }
 public sealed class ShadeShape
 {

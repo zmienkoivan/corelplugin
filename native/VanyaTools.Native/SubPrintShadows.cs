@@ -54,7 +54,15 @@ namespace VanyaTools.Native
                     if(image==null || Math.Abs(Convert.ToDouble(image.Width)-Math.Ceiling(bounds[2]*dpi/25.4))>2 ||
                         Math.Abs(Convert.ToDouble(image.Height)-Math.Ceiling(bounds[3]*dpi/25.4))>2)
                         throw Failure("Corel изменил разрешение растра тени");
-                    bitmap.Transparency.MergeMode=merge;
+                    // Pixel alpha does not create Corel's object-transparency
+                    // effect. MergeMode on a bare bitmap throws "no transparency".
+                    // Add an opacity-neutral effect only for a non-normal blend.
+                    if(merge!=0)
+                    {
+                        bitmap.Transparency.ApplyUniformTransparency(0);
+                        bitmap.Transparency.Uniform=0;
+                        bitmap.Transparency.MergeMode=merge;
+                    }
                     bitmap.SetSize(bounds[2],bounds[3]);bitmap.SetPositionEx(CorelConstants.CdrBottomLeft,bounds[0],bounds[1]);
                     double[] after=Bounds((object)bitmap);
                     for(int i=0;i<4;i++)if(Math.Abs(bounds[i]-after[i])>PrintExportBounds.TransferToleranceMm)
