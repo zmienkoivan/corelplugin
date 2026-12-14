@@ -58,12 +58,13 @@ public sealed class RenderPage
     public IEnumerable<RenderShape> Shapes {get{foreach(var layer in Layers.Concat(Master==null?new RenderLayer[0]:new[]{Master}))foreach(var s in layer.Shapes){s.Layer=layer;yield return s;}}}
 }
 public sealed class RenderLayer{public bool Visible=true,Printable=true;public List<RenderShape> Shapes;}
-public sealed class RenderClip{public List<RenderShape> Shapes;}
+public sealed class RenderClip{public List<RenderShape> Shapes;public bool ContentsLocked;}
 public sealed class RenderColor{public bool IsSpot;public string SpotColorName;}
 public sealed class RenderFill{public int Type;public RenderColor UniformColor=new RenderColor();}
 public sealed class RenderOutline{public int Type;public RenderColor Color=new RenderColor();}
 public sealed class RenderImage{public double Width,Height;}
 public sealed class RenderBitmap{public RenderImage Image;}
+public sealed class RenderEffect{public int Type=1;}
 public sealed class RenderShape
 {
     private static int next;public int StaticID=++next,Type=3,Calls,Mode,Dpi,AA,Anchor,Resizes;
@@ -71,6 +72,8 @@ public sealed class RenderShape
     public double Left=-19.17,Bottom=12.34,Width=88.03,Height=68.07;
     public RenderClip PowerClip;public List<RenderShape> Shapes=new List<RenderShape>();
     public RenderFill Fill=new RenderFill();public RenderOutline Outline=new RenderOutline();
+    // These are legacy-composite fixtures, not eligible plain native branches.
+    public List<RenderEffect> Effects=new List<RenderEffect>{new RenderEffect()};
     public RenderShape Raster;public RenderBitmap Bitmap;
     public void GetBoundingBox(out double x,out double y,out double w,out double h,bool outline){if(!outline)throw new Exception("Outline omitted");x=Left;y=Bottom;w=Width;h=Height;}
     public RenderShape ConvertToBitmapEx(int mode,bool dithered,bool transparent,int dpi,int aa,bool profile,bool overprint,int limit)

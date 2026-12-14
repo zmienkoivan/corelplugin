@@ -67,7 +67,9 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                bool temporary = !editableCopy && !sortCutContours && !flatten;
+                // SUB may create independent outline curves on the existing
+                // layer. Use a fully editable owned document for that SDK work.
+                bool temporary = !editableCopy && !sortCutContours && !flatten && !renderPowerClips;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
                 dynamic targetPage = native.Page, copied = native.Shapes;
@@ -80,6 +82,7 @@ namespace VanyaTools.Native
                 workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
                 Log.Info("Print selection native range copy: clipboard=false, temporary=" + temporary + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
+                if(renderPowerClips)PrintPowerClipRender.LockContents((object)targetPage);
                 targetPage.SetSize(workspace.PageWidthMm, workspace.PageHeightMm);
                 // Resizing a Corel page can move its origin and its objects.
                 // The pre-SetSize pasted bounds are no longer safe to use for placement.

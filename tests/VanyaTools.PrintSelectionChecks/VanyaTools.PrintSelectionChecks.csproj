@@ -13,6 +13,7 @@
     <Compile Include="../../native/VanyaTools.Native/PrintRasterResolution.cs" Link="PrintRasterResolution.cs" />
     <Compile Include="../../native/VanyaTools.Native/PrintPowerClipOutlines.cs" Link="PrintPowerClipOutlines.cs" />
     <Compile Include="../../native/VanyaTools.Native/PrintPowerClipRender.cs" Link="PrintPowerClipRender.cs" />
+    <Compile Include="../../native/VanyaTools.Native/SubPrintPowerClipVector.cs" Link="SubPrintPowerClipVector.cs" />
     <Compile Include="../../native/VanyaTools.Native/SubPrintRaster.cs" Link="SubPrintRaster.cs" />
     <Compile Include="../../native/VanyaTools.Native/SubPrintSourceSnapshot.cs" Link="SubPrintSourceSnapshot.cs" />
     <Compile Include="../../native/VanyaTools.Native/SubPrintShadows.cs" Link="SubPrintShadows.cs" />

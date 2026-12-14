@@ -8,6 +8,7 @@ addon/VanyaToolsNative/VanyaTools.Native.pdb
 addon/VanyaToolsNative/FilmPdf/
 powershell/VanyaToolsNative/VanyaTools.Native.dll
 release/**
+/qa/
 addon/VanyaToolsNative/VectorApparelTool/
 **/__pycache__/
 *.pyc

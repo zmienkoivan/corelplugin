@@ -7,12 +7,33 @@ namespace VanyaTools.Native
 {
     // Only call on the owned SUB export document. Corel's PDF engine can lose
     // a PowerClip perimeter's inner contour even after Outline.ConvertToObject.
-    // Render each outer clip with Corel instead, retaining its native clipping,
-    // outline, effects and alpha before the PDF engine sees the artwork.
+    // Prepare ordinary perimeters as independent native curves. Complex clips
+    // keep the established renderer, including their effects and pixel alpha.
     internal static class PrintPowerClipRender
     {
         private const long MaxPixels = 100000000;
         internal static bool HasClips(object page) => Candidates(page).Count != 0;
+
+        // OWNED export copy only. Lock before resizing/repositioning its page;
+        // unlocked contents otherwise need not follow their native frame.
+        internal static void LockContents(object page)
+        {
+            var seen=new HashSet<int>();
+            foreach(object root in Items((object)((dynamic)page).Shapes))Lock(root,seen,0);
+        }
+
+        private static void Lock(object value,HashSet<int> seen,int depth)
+        {
+            Guard(depth,seen.Count);if(!seen.Add(Id(value)))return;dynamic shape=value;
+            if(Convert.ToInt32(shape.Type)==CorelConstants.CdrGroupShape)
+                foreach(object child in Items((object)shape.Shapes))Lock(child,seen,depth+1);
+            object clip=Clip(value);
+            if(clip!=null)
+            {
+                ((dynamic)clip).ContentsLocked=true;
+                foreach(object child in Items((object)((dynamic)clip).Shapes))Lock(child,seen,depth+1);
+            }
+        }
 
         internal static int Prepare(object page, int dpi)
         {
@@ -22,8 +43,17 @@ namespace VanyaTools.Native
             // Validate every clip before changing any geometry. Named technical
             // inks must not silently become process pixels during compositing.
             foreach (object clip in clips) CheckInks(clip, new HashSet<int>(), 0);
-            foreach (object clip in clips)
+            var vector=new List<bool>();
+            foreach(object clip in clips)vector.Add(SubPrintPowerClipVector.IsEligible(clip));
+            int rendered=0,native=0,outlines=0;
+            for(int index=0;index<clips.Count;index++)
             {
+                object clip=clips[index];
+                if(vector[index])
+                {
+                    outlines+=SubPrintPowerClipVector.Prepare(page,clip);native++;
+                    continue;
+                }
                 double[] before = Bounds(clip);
                 double pixelWidth = Math.Ceiling(before[2] * dpi / 25.4);
                 double pixelHeight = Math.Ceiling(before[3] * dpi / 25.4);
@@ -47,10 +77,11 @@ namespace VanyaTools.Native
                 for (int i = 0; i < before.Length; i++)
                     if (Math.Abs(before[i] - after[i]) > PrintExportBounds.TransferToleranceMm)
                         throw Failure("При подготовке PowerClip изменились размер или положение");
+                rendered++;
             }
-            Log.Info("SUB PowerClip render: clips=" + clips.Count + ", dpi=" + dpi +
+            Log.Info("SUB PowerClip render: clips=" + rendered + ", native_vector=" + native + ", detached_outlines=" + outlines + ", dpi=" + dpi +
                 ", elapsed_ms=" + watch.ElapsedMilliseconds + "; owned copy only; clipboard=false.");
-            return clips.Count;
+            return rendered;
         }
 
         private static List<object> Candidates(object page)
