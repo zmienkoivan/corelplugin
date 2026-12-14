@@ -49,7 +49,8 @@ namespace VanyaTools.Native
             AddJob(0, "Экспортировать PDF для печати", null);
             DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
-                "Работает с любыми документами CorelDRAW. Текст выводится кривыми. Для SUB можно включить общий растр с тенями и выбрать его цветовую модель и DPI.");
+                "Работает с любыми документами CorelDRAW. Текст выводится кривыми. SUB автоматически подготавливает тени, сохраняя векторные объекты. " +
+                "Галочка «Преобразовать в растр» включает общий растр всего рисунка как запасной вариант.");
             _quickPanel = DockerLayout.ToolGroup("Очередь печати", "Отправка файлов в очередь печати. " +
                 "DTF/UV — выделение, SUB — выделение или активный лист. Папки очередей задаются в настройках.");
             var quick = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 5 };
@@ -86,7 +87,7 @@ namespace VanyaTools.Native
                     MinHeight = 27, FontSize = 11 }
             };
             var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 5),
-                ToolTip = "Только для SUB: объединяет рисунок и тени в один растр на белом фоне. Исходный макет сохраняется. Параметры запоминаются на этом ПК." };
+                ToolTip = "Обычный SUB автоматически подготавливает только тени и сохраняет векторы. Эта галочка — запасной вариант: весь рисунок и тени объединяются в один растр на белом фоне. Выберите RGB/CMYK и DPI. Исходный макет сохраняется; параметры запоминаются на этом ПК." };
             panel.Children.Add(controls.Enabled);
             var row = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 2 };
             row.Children.Add(controls.Model); row.Children.Add(controls.Dpi); panel.Children.Add(row);
@@ -184,8 +185,9 @@ namespace VanyaTools.Native
                         (job.Key == 0 ? "PDF 1:1: выделение или активная страница после подтверждения" :
                             "PDF 1:1: только выделение. Выделите объекты в Corel, чтобы включить кнопку.") + "\n" +
                         (String.IsNullOrWhiteSpace(path) ? "Папка не выбрана. Откройте настройки печати." : path) + "\n" +
-                        _settings.IccFor(job.Key).Description + (job.Key == 0 && raster.Enabled ?
-                            "\nОбщий растр: " + (raster.Cmyk ? "CMYK" : "RGB") + " · " + raster.Dpi + " DPI · белый фон." : "") +
+                        _settings.IccFor(job.Key).Description + (job.Key == 0 ? (raster.Enabled ?
+                            "\nОбщий растр: " + (raster.Cmyk ? "CMYK" : "RGB") + " · " + raster.Dpi + " DPI · белый фон." :
+                            "\nТени подготавливаются автоматически; векторные объекты сохраняются.") : "") +
                         (job.Key == 4 ? "\nКонтуры CUT: ряды сверху вниз, направление чередуется." : ""),
                         MaxWidth = 380, TextWrapping = TextWrapping.Wrap };
                 }

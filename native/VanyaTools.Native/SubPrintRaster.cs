@@ -18,20 +18,38 @@ namespace VanyaTools.Native
         }
     }
 
-    // Only the owned, fully editable SUB export copy may be passed here.
+    // Only an owned duplicate range in a fully editable document may be passed.
     // Flatten all artwork together against an explicit white paper shape:
     // no live drop shadows or alpha masks reach the PDF/RIP.
     internal static class SubPrintRaster
     {
         private const long MaxPixels = 100000000;
+        internal static object PrintableRange(object application,object sourceRange)
+        {
+            dynamic result=((dynamic)application).CreateShapeRange();
+            foreach(dynamic shape in Items(sourceRange))
+                if(Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) && Convert.ToBoolean(shape.Layer.Printable))result.Add(shape);
+            return (object)result;
+        }
+        internal static void Preflight(object range,SubPrintRasterOptions options,PrintExportBounds crop)
+        {
+            options.Validate();PrintExportBounds measured=Measure(range);CheckSize(crop??measured,options.Dpi);
+        }
+        internal static PrintExportBounds Measure(object range)
+        {
+            PrintExportBounds bounds=null;var seen=new HashSet<int>();
+            foreach(object shape in Items(range))Inspect(shape,seen,0,ref bounds);
+            if(bounds==null)throw Failure("Нет видимых печатных объектов для растра SUB");
+            return bounds;
+        }
         internal static object Prepare(object application, object pageObject, SubPrintRasterOptions options,
-            PrintExportBounds cropFrame = null)
+            PrintExportBounds cropFrame = null, object sourceRange = null, Action<object> layerCreated = null)
         {
             options.Validate(); var watch=Stopwatch.StartNew();
             dynamic app=application, page=pageObject;
             var roots=new List<object>();
-            foreach(dynamic shape in Items((object)page.Shapes))
-                if(Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) && Convert.ToBoolean(shape.Layer.Printable))
+            foreach(dynamic shape in Items(sourceRange ?? (object)page.Shapes))
+                if(Convert.ToInt32(shape.Type)!=16 && Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) && Convert.ToBoolean(shape.Layer.Printable))
                     roots.Add((object)shape);
             if(roots.Count==0) throw Failure("Нет видимых печатных объектов для растра SUB");
             var seen=new HashSet<int>(); PrintExportBounds ink=null;
@@ -39,9 +57,9 @@ namespace VanyaTools.Native
             PrintExportBounds bounds=cropFrame ?? ink;
             PrintExportBounds.RequirePage(bounds.Width,bounds.Height,"Растр SUB");
             double pw=Math.Ceiling(bounds.Width*options.Dpi/25.4),ph=Math.Ceiling(bounds.Height*options.Dpi/25.4);
-            if(pw*ph>MaxPixels) throw Failure("Растр SUB превышает 100 Мп. Уменьшите DPI или разделите задание");
-            RasterCaptureMemory.EnsureAvailable(checked((long)pw*(long)ph));
+            CheckSize(bounds,options.Dpi);
             dynamic layer=page.CreateLayer("Vanya · SUB · растр");
+            layerCreated?.Invoke((object)layer);
             layer.Visible=true;layer.Printable=true;layer.Editable=true;
             dynamic range=app.CreateShapeRange();foreach(object root in roots)range.Add((dynamic)root);
             range.MoveToLayer(layer);
@@ -78,13 +96,16 @@ namespace VanyaTools.Native
             if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка SUB");
             dynamic shape=value;if(!seen.Add(Convert.ToInt32(shape.StaticID)) || !Convert.ToBoolean(shape.Visible))return;
             Union(ref bounds,Bounds(value));
-            if(Convert.ToInt32(shape.Fill.Type)==1)CheckInk((object)shape.Fill.UniformColor);
-            if(Convert.ToInt32(shape.Outline.Type)!=0)CheckInk((object)shape.Outline.Color);
+            int type=Convert.ToInt32(shape.Type);
+            if(type!=16){
+                if(Convert.ToInt32(shape.Fill.Type)==1)CheckInk((object)shape.Fill.UniformColor);
+                if(Convert.ToInt32(shape.Outline.Type)!=0)CheckInk((object)shape.Outline.Color);
+            }
             foreach(dynamic effect in Items((object)shape.Effects))
                 if(Convert.ToInt32(effect.Type)==5) // cdrDropShadow
                     Union(ref bounds,Bounds((object)effect.DropShadow.ShadowGroup));
-            int type=Convert.ToInt32(shape.Type);
-            if(type==CorelConstants.CdrGroupShape || type==16) // drop-shadow group
+            if(type==16)Union(ref bounds,Bounds((object)shape.Effect.DropShadow.ShadowGroup));
+            if(type==CorelConstants.CdrGroupShape)
                 foreach(object child in Items((object)shape.Shapes))Inspect(child,seen,depth+1,ref bounds);
             // PowerClip children are already cropped to the frame. Do not union
             // their off-frame bounds, but still preflight named technical inks.
@@ -95,6 +116,7 @@ namespace VanyaTools.Native
         {
             if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка SUB");
             dynamic shape=value;if(!seen.Add(Convert.ToInt32(shape.StaticID)) || !Convert.ToBoolean(shape.Visible))return;
+            if(Convert.ToInt32(shape.Type)==16)return; // generated shadow companion, control inspected separately
             if(Convert.ToInt32(shape.Fill.Type)==1)CheckInk((object)shape.Fill.UniformColor);
             if(Convert.ToInt32(shape.Outline.Type)!=0)CheckInk((object)shape.Outline.Color);
             int type=Convert.ToInt32(shape.Type);
@@ -115,6 +137,13 @@ namespace VanyaTools.Native
             double x,y,w,h;((dynamic)shape).GetBoundingBox(out x,out y,out w,out h,true);
             if(!PrintExportBounds.Finite(x+y+w+h) || w<0 || h<0)throw Failure("Некорректные границы рисунка SUB");
             return new PrintExportBounds{Left=x,Bottom=y,Width=w,Height=h};
+        }
+        private static void CheckSize(PrintExportBounds bounds,int dpi)
+        {
+            PrintExportBounds.RequirePage(bounds.Width,bounds.Height,"Растр SUB");
+            double pw=Math.Ceiling(bounds.Width*dpi/25.4),ph=Math.Ceiling(bounds.Height*dpi/25.4);
+            if(pw*ph>MaxPixels)throw Failure("Растр SUB превышает 100 Мп. Уменьшите DPI или разделите задание");
+            RasterCaptureMemory.EnsureAvailable(checked((long)pw*(long)ph));
         }
         private static void Union(ref PrintExportBounds total,PrintExportBounds value)
         {

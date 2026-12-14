@@ -30,6 +30,19 @@ namespace VanyaTools.Native
             catch { result.Dispose(); throw; }
         }
 
+        // Caller already owns and guards every root and descendant, and owns
+        // the surrounding command/cleanup scope. Do not duplicate again.
+        internal static object OutlineOwned(object app,object document,object range)
+        {
+            var worker=new PrintTextSnapshot(app,document,range);var seen=new HashSet<int>();
+            dynamic ready=((dynamic)app).CreateShapeRange();
+            foreach(object root in Items(range))foreach(object converted in worker.ConvertShape(root,seen,0,true))ready.Add((dynamic)converted);
+            bool remaining=false;var checkedIds=new HashSet<int>();
+            foreach(object root in Items((object)ready))Inspect(root,checkedIds,0,ref remaining);
+            if(remaining)throw new InvalidOperationException("Часть текста не удалось перевести в кривые до переноса. PDF не отправлен.");
+            return (object)ready;
+        }
+
         private void Prepare()
         {
             bool needed = false;

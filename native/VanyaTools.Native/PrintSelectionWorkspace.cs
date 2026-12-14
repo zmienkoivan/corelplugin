@@ -13,6 +13,7 @@ namespace VanyaTools.Native
         private readonly object _source, _sourcePage, _selection;
         private object _document;
         private PrintTextSnapshot _textSnapshot;
+        private SubPrintSourceSnapshot _rasterSnapshot;
         private bool _disposed;
         internal object Document => _document;
         internal object Page { get; private set; }
@@ -21,7 +22,7 @@ namespace VanyaTools.Native
         internal double PageHeightMm { get; private set; }
         internal string Warning { get; private set; }
         internal int SortedCutContours { get; private set; }
-        internal bool SourceCleanupFailed => _textSnapshot?.CleanupFailed == true;
+        internal bool SourceCleanupFailed => _textSnapshot?.CleanupFailed == true || _rasterSnapshot?.CleanupFailed == true;
 
         private PrintSelectionWorkspace(object source, object page, object selection)
         { _source = source; _sourcePage = page; _selection = selection; }
@@ -41,8 +42,19 @@ namespace VanyaTools.Native
             var workspace = new PrintSelectionWorkspace(source, page, restoreSelection ?? (object)snapshot);
             try
             {
-                workspace._textSnapshot = PrintTextSnapshot.Prepare(application, source, (object)snapshot);
-                object printRange = workspace._textSnapshot.Range;
+                bool flatten = subRaster?.Enabled == true;
+                bool shadows = !flatten && renderPowerClips && SubPrintShadows.HasLive((object)snapshot);
+                object printRange;
+                if(flatten || shadows)
+                {
+                    workspace._rasterSnapshot=SubPrintSourceSnapshot.Prepare(application,source,page,(object)snapshot,subRaster,pageFrame,shadows,renderDpi);
+                    printRange=workspace._rasterSnapshot.Range;
+                }
+                else
+                {
+                    workspace._textSnapshot = PrintTextSnapshot.Prepare(application, source, (object)snapshot);
+                    printRange = workspace._textSnapshot.Range;
+                }
                 // Curve ink bounds can legitimately be tighter than a text
                 // frame. Size/position the output from the prepared geometry.
                 workspace.Bounds = ReadBounds(printRange);
@@ -55,7 +67,6 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                bool flatten = subRaster?.Enabled == true;
                 bool temporary = !editableCopy && !sortCutContours && !flatten;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
@@ -64,18 +75,6 @@ namespace VanyaTools.Native
                 PrintExportBounds pasted = ReadBounds((object)copied);
                 PrintExportBounds.RequireSameSize(workspace.Bounds.Width, workspace.Bounds.Height,
                     pasted.Width, pasted.Height, "После переноса выделения");
-                if(flatten)
-                {
-                    // Copy origins can differ. Keep source-space coordinates
-                    // for page placement, but crop/render in the copy's space.
-                    double dx=pasted.Left-workspace.Bounds.Left,dy=pasted.Bottom-workspace.Bounds.Bottom;
-                    PrintExportBounds crop=pageFrame==null?null:new PrintExportBounds{Left=pageFrame.Left+dx,Bottom=pageFrame.Bottom+dy,
-                        Width=pageFrame.Width,Height=pageFrame.Height};
-                    object raster=SubPrintRaster.Prepare(application,(object)targetPage,subRaster,crop);
-                    copied=app.CreateShapeRange();copied.Add((dynamic)raster);
-                    pasted=ReadBounds((object)copied);
-                    workspace.Bounds=new PrintExportBounds{Left=pasted.Left-dx,Bottom=pasted.Bottom-dy,Width=pasted.Width,Height=pasted.Height};
-                }
                 PrintExportBounds sheet = pageFrame ?? PrintExportBounds.PaddedPage(workspace.Bounds, safetyMarginMm);
                 PrintExportBounds.RequirePage(sheet.Width, sheet.Height, "Страница печати");
                 workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
@@ -166,6 +165,7 @@ namespace VanyaTools.Native
                 try { dynamic output = _document; output.Dirty = false; output.Close(); }
                 catch (Exception error) { Log.Error("Could not close temporary print document.", error); }
             Exception cleanupFailure = null;
+            try { _rasterSnapshot?.Dispose(); } catch (Exception error) { cleanupFailure = error; }
             try { _textSnapshot?.Dispose(); } catch (Exception error) { cleanupFailure = error; }
             try
             {

@@ -31,6 +31,7 @@ namespace VanyaTools.Native
                 if (output == null || Object.Equals((object)output, source))
                     throw new InvalidOperationException("Corel не создал отдельную копию выделения для печати. PDF не отправлен.");
                 result.Document = (object)output;
+                Log.Info("Print native copy document created; initializing color context.");
                 WorkTimeRuntime.IgnoreTemporaryDocument(result.Document);
                 output.Unit = CorelConstants.CdrMillimeter;
                 output.AssignColorContext(((dynamic)source).ColorContext);

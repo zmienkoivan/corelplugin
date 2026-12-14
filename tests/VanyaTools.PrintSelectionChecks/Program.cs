@@ -13,7 +13,7 @@ internal static class Program
     { try {work();} catch(InvalidOperationException) {_checks++;return;} throw new Exception(message); }
     private static int Main()
     {
-        try { Geometry();NativeAdapter();EditableCopy();PageAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();PowerClipRenderChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
+        try { Geometry();NativeAdapter();EditableCopy();PageAdapter();FontTransfer();SpotOrderChecks.Run();PowerClipOutlineChecks.Run();PowerClipRenderChecks.Run();SubRasterChecks.Run();SourceRasterCleanupChecks.Run();SubShadowsChecks.Run();Console.WriteLine("Print selection checks passed: "+_checks+". Fake transfer only; no Corel or customer files.");return 0; }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
     private static void Geometry()
@@ -182,7 +182,7 @@ public sealed class FakePrintShape
 {
     private static int _next;public int StaticID {get;}=System.Threading.Interlocked.Increment(ref _next);
     public FakePrintApp App;public FakePrintLayer Layer;public int Type=3;public bool Deleted,Visible=true;public string Glyphs,Color;
-    public List<FakePrintShape> Shapes=new List<FakePrintShape>(),Definition=new List<FakePrintShape>();
+    public List<FakePrintShape> Shapes=new List<FakePrintShape>(),Definition=new List<FakePrintShape>();public object[] Effects=new object[0];
     public FakePrintClip PowerClip;public FakePrintSymbol Symbol=>new FakePrintSymbol(this);
     public double Left,Bottom,Width,Height;
     public FakePrintShape(double left,double bottom,double width,double height) {Left=left;Bottom=bottom;Width=width;Height=height;}

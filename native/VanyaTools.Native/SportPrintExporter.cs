@@ -135,7 +135,7 @@ namespace VanyaTools.Native
                 {
                     result.WidthMm = Convert.ToDouble(page.SizeWidth);
                     result.HeightMm = Convert.ToDouble(page.SizeHeight);
-                    if (sub && (rasterOptions.Enabled || PrintPowerClipRender.HasClips((object)page)))
+                    if (sub && (rasterOptions.Enabled || PrintPowerClipRender.HasClips((object)page) || SubPrintShadows.HasLive((object)page.Shapes)))
                     {
                         app.Optimization = true;
                         selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi,rasterOptions);
