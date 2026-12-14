@@ -17,14 +17,18 @@ namespace VanyaTools.FilmPdf
     {
         private readonly HashSet<PdfObject> _visited = new HashSet<PdfObject>();
         private int _operators;
-        internal static void Check(PdfDocument document)
+        internal static void Check(PdfDocument document, bool requirePaint = false)
         {
             var guard = new PdfTextCurvesGuard();
             foreach (PdfPage page in document.Pages)
             {
-                guard.Scan(ContentReader.ReadContent(page));
+                // The two guards only read the operators. Parse each page once,
+                // while still checking all resources for font-dependent text.
+                var content = ContentReader.ReadContent(page);
+                guard.Scan(content);
                 guard.Walk(page.Resources, 0, false);
                 guard.Walk(page.Elements["/Annots"], 0, false);
+                if (requirePaint) PdfPrintContentGuard.Check(page, content);
             }
         }
 

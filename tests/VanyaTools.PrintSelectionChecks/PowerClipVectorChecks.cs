@@ -87,6 +87,15 @@ internal static class PowerClipVectorChecks
         var goodRing=mixed.Rings.Single(r=>r.Source==good);
         Check(mixed.ById(goodRing.StaticID)!=null&&good.Outline.Type==0&&bad.Outline.Type==1,"Rollback deleted a previously committed neighboring vector branch");
         Check(mixed.Created==2&&mixed.RasterCalls==1,"Mixed native/fallback routing did unexpected work");
+        var sheet=new VectorScene();
+        for(int i=0;i<24;i++)sheet.Frame();
+        Check(PrintPowerClipRender.Prepare(sheet.Page,300)==0 && sheet.Created==24,"Multi-piece sheet was flattened");
+        Check(sheet.Page.RootReads==2,"Re-enumerated the entire sheet for each outline");
+        var clash=new VectorScene{Failure="previous-ring"};clash.Frame();clash.Frame();
+        Reject(()=>PrintPowerClipRender.Prepare(clash.Page,300),"Reused a previously committed ring as a fresh outline");
+        var crossing=new VectorScene();crossing.Frame();crossing.Frame().Effects.Add(new VectorEffect());crossing.Frame();
+        Check(PrintPowerClipRender.Prepare(crossing.Page,300)==1 && crossing.Created==2 && crossing.Page.RootReads==3,
+            "Raster replacement must invalidate the vector ID set for subsequent branches");
         var symmetric=new VectorScene{Failure="symmetric-shrink"};symmetric.Frame();
         Check(PrintPowerClipRender.Prepare(symmetric.Page,300)==0&&symmetric.RasterCalls==0,"Each edge within .012 mm was rejected by the summed .024 mm width change");
         var edge=new VectorScene{Failure="one-edge"};edge.Frame();
@@ -154,6 +163,7 @@ public sealed class VectorLayer
     public VectorShape CreateCurve(VectorCurve curve)
     {
         Scene.Created++;
+        if(Scene.Failure=="previous-ring" && Scene.Rings.Count>0)return Scene.Rings[0];
         if(Scene.Failure=="alias")return curve.Owner;
         var shape=Scene.New(3);shape.Source=curve.Owner;shape.Geometry=curve.Owner.Geometry.ToArray();shape.OverprintFill=true;shape.OverprintOutline=true;Scene.CreatedCurves.Add(shape);
         if(Scene.Failure=="clip-children"){shape.PowerClip=new VectorClip();shape.PowerClip.Shapes.Add(curve.Owner.PowerClip.Shapes[0]);}
@@ -164,7 +174,8 @@ public sealed class VectorLayer
 public sealed class VectorApp{public VectorRange CreateShapeRange()=>new VectorRange();}
 public sealed class VectorPage
 {
-    public VectorScene Scene;public VectorApp Application=new VectorApp();public IEnumerable<VectorShape> Shapes=>Scene.Roots.ToArray();
+    public int RootReads;
+    public VectorScene Scene;public VectorApp Application=new VectorApp();public IEnumerable<VectorShape> Shapes{get{RootReads++;return Scene.Roots.ToArray();}}
 }
 public sealed class VectorRange:IEnumerable
 {

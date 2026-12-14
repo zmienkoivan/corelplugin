@@ -20,10 +20,10 @@ namespace VanyaTools.FilmPdf
         private readonly Dictionary<PdfDictionary, CSequence> _forms = new Dictionary<PdfDictionary, CSequence>();
         private int _operators;
 
-        internal static void Check(PdfPage page)
+        internal static void Check(PdfPage page, CSequence content)
         {
             var guard = new PdfPrintContentGuard();
-            if (!guard.Paints(ContentReader.ReadContent(page), page.Resources, 0, 0))
+            if (!guard.Paints(content, page.Resources, 0, 0))
                 throw new InvalidDataException("PDF has no printable paths, text, images or shading. The file was not sent to the print queue.");
         }
 

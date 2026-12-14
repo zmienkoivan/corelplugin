@@ -27,17 +27,23 @@ namespace VanyaTools.Native
         private sealed class Transaction
         {
             private readonly object page,outer;
-            private readonly HashSet<int> originalPage=new HashSet<int>();
+            private readonly HashSet<int> originalPage;
+            private readonly HashSet<int> pending = new HashSet<int>();
             private readonly List<Original> originals=new List<Original>();
             private readonly List<NewCurve> created=new List<NewCurve>();
             private readonly List<Style> styles=new List<Style>();
-            internal readonly HashSet<int> Known=new HashSet<int>();
-            internal Transaction(object page,object outer)
+            internal Transaction(object page,object outer,HashSet<int> pageIds)
             {
                 this.page=page;this.outer=outer;
-                foreach(object root in Items((object)((dynamic)page).Shapes))CollectIds(root,originalPage,0);
-                Known.UnionWith(originalPage);Snapshot(outer,new HashSet<int>(),0);
+                originalPage=pageIds;
+                Snapshot(outer,new HashSet<int>(),0);
             }
+            internal void Commit()
+            {
+                foreach (var row in created)
+                    if (!row.Deleted) originalPage.Add(row.Id);
+            }
+            internal void CheckNew(object shape,int allowedId=0) => RequireNew(shape,originalPage,pending,allowedId);
             private void Snapshot(object value,HashSet<int> seen,int depth)
             {
                 Guard(depth,seen.Count);int id=Id(value);if(!seen.Add(id))return;dynamic shape=value;
@@ -53,7 +59,7 @@ namespace VanyaTools.Native
             {
                 int id=Id(curve);foreach(var row in created)if(row.Id==id){row.Shape=curve;return;}
                 if(originalPage.Contains(id))throw Failure("Новый контур совпал с существующим объектом");
-                created.Add(new NewCurve{Shape=curve,Id=id});Known.Add(id);
+                created.Add(new NewCurve{Shape=curve,Id=id});pending.Add(id);
             }
             internal void Deleted(int id){foreach(var row in created)if(row.Id==id){row.Deleted=true;return;}}
             internal void Changing(object frame,object outline)
@@ -105,13 +111,27 @@ namespace VanyaTools.Native
             catch(COMException) { return false; } // Unsupported native metadata keeps the established renderer.
         }
 
-        internal static bool TryPrepare(object page,object outer,out int outlines)
+        // A successful vector edit can only add the registered rings. Keep
+        // those IDs for the next branch, and rescan after a native raster edit.
+        internal static HashSet<int> PageIds(object page)
+        {
+            var ids = new HashSet<int>();
+            foreach (object root in Items((object)((dynamic)page).Shapes)) CollectIds(root,ids,0);
+            return ids;
+        }
+
+        internal static bool TryPrepare(object page,object outer,HashSet<int> pageIds,out int outlines)
         {
             // Only a verified rollback of a final union mismatch permits the
             // established per-outer composite. Other native failures abort.
             object app=(object)((dynamic)page).Application;
-            var transaction=new Transaction(page,outer);
-            try{outlines=Detach(app,page,outer,new HashSet<int>(),0,transaction);return true;}
+            var transaction=new Transaction(page,outer,pageIds);
+            try
+            {
+                outlines=Detach(app,page,outer,new HashSet<int>(),0,transaction);
+                transaction.Commit();
+                return true;
+            }
             catch(BoundsMismatchException error)
             {
                 try{transaction.Rollback();}
@@ -168,12 +188,12 @@ namespace VanyaTools.Native
             {
                 childIds.Add(Id(child));Capture(child,children,new HashSet<int>(),0);
             }
-            var existing=new HashSet<int>(transaction.Known);
             bool behind=Convert.ToBoolean(frame.Outline.BehindFill);
             object style=(object)frame.Outline.GetCopy();
             dynamic plain=frame.Layer.CreateCurve(frame.DisplayCurve.GetCopy());
             if(plain==null)throw Failure("Corel не создал отдельную копию обводки PowerClip");
-            RequireNew((object)plain,existing);
+            transaction.CheckNew((object)plain);
+            int plainId=Id((object)plain);
             transaction.Register((object)plain);
             object plainClip=Clip((object)plain);
             if(plainClip!=null && Convert.ToInt32(((dynamic)plainClip).Shapes.Count)>0)
@@ -190,7 +210,7 @@ namespace VanyaTools.Native
             dynamic ring=plain.Outline.ConvertToObject();
             if(ring==null || Convert.ToInt32(ring.Type)!=3 || Convert.ToInt32(ring.Outline.Type)!=0 ||
                 Convert.ToInt32(ring.Fill.Type)!=1)throw Failure("Corel не создал обычную векторную обводку");
-            RequireNew((object)ring,existing);
+            transaction.CheckNew((object)ring,plainId);
             transaction.Register((object)ring);
             double[] ringGeometry=Bounds((object)ring,false);
             if(ringGeometry[2]<=0 || ringGeometry[3]<=0 || !Convert.ToBoolean(ring.Curve.Closed))
@@ -200,7 +220,7 @@ namespace VanyaTools.Native
             {
                 if(Convert.ToInt32(plain.Type)!=3 || Convert.ToInt32(plain.Fill.Type)!=0 ||
                     Convert.ToInt32(plain.Outline.Type)!=0)throw Failure("Изменилась структура копии рамки");
-                RequireNew((object)plain,existing);
+                transaction.CheckNew((object)plain,plainId);
                 int deletedId=Id((object)plain);
                 plain.Delete();
                 transaction.Deleted(deletedId);
@@ -249,10 +269,12 @@ namespace VanyaTools.Native
             object group=Optional(()=> (object)shape.ParentGroup),clip=Optional(()=> (object)shape.PowerClipParent);
             return new Parents{Group=group==null?0:Id(group),Clip=clip==null?0:Id(clip)};
         }
-        private static void RequireNew(object shape,HashSet<int> existing)
+        private static void RequireNew(object shape,HashSet<int> existing,HashSet<int> pending=null,int allowedId=0)
         {
             var ids=new HashSet<int>();CollectIds(shape,ids,0);
-            foreach(int id in ids)if(existing.Contains(id))throw Failure("Копия обводки содержит существующий объект");
+            foreach(int id in ids)
+                if(existing.Contains(id) || (pending!=null && id!=allowedId && pending.Contains(id)))
+                    throw Failure("Копия обводки содержит существующий объект");
         }
         private static void Capture(object value,List<Child> result,HashSet<int> seen,int depth)
         {

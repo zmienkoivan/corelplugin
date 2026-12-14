@@ -19,16 +19,33 @@ namespace VanyaTools.Native
             internal double Tint, X, Y, Width, Height;
         }
 
-        internal static int Prepare(object application, object exportPage)
+        // A windowless SUB copy can edit curves on existing layers, but must
+        // never create layers. Inspect it before placement, while the original
+        // range is still available for an editable transfer if plates are found.
+        internal static bool NeedsTechnicalLayers(object page, out bool useLzw)
+        {
+            var budget = new PrintRasterResolution.SubBitmapBudget();
+            var plates = Scan(page, budget);
+            useLzw = plates.Count == 0 && budget.UseLzw;
+            return plates.Count != 0;
+        }
+
+        private static List<Plate> Scan(object exportPage, PrintRasterResolution.SubBitmapBudget budget)
         {
             var timing=Stopwatch.StartNew();
             var plates = new List<Plate>(); var seen = new HashSet<int>();
             foreach (dynamic layer in Items((object)((dynamic)exportPage).Layers))
                 if (Convert.ToBoolean(layer.Printable) && Convert.ToBoolean(layer.Visible))
-                    foreach (object root in Items((object)layer.Shapes)) Collect(root, plates, seen, 0,false,false);
+                    foreach (object root in Items((object)layer.Shapes)) Collect(root, plates, seen, 0,false,false,budget);
             Log.Info("Print spot scan: objects="+seen.Count+", plates="+plates.Count+", elapsed_ms="+timing.ElapsedMilliseconds);
-            if (plates.Count == 0) return 0;
+            return plates;
+        }
 
+        internal static int Prepare(object application, object exportPage)
+        {
+            var plates = Scan(exportPage, null);
+            if (plates.Count == 0) return 0;
+            var timing = Stopwatch.StartNew();
             foreach (string ink in new[] { "WHITE", "CLEAR" })
             {
                 timing.Restart();
@@ -65,13 +82,16 @@ namespace VanyaTools.Native
             return plates.Count;
         }
 
-        private static void Collect(object value, List<Plate> result, HashSet<int> seen, int depth,bool clipped,bool affected)
+        private static void Collect(object value, List<Plate> result, HashSet<int> seen, int depth,bool clipped,bool affected,
+            PrintRasterResolution.SubBitmapBudget budget)
         {
             if (depth > 128 || seen.Count >= 100000) throw Failure("Слишком сложная вложенность печатных плашек");
             if (!seen.Add(Id(value))) return;
             dynamic shape = value;
             if(!Convert.ToBoolean(shape.Visible))return;
             object clip=PowerClip(value);
+            if (budget != null && Convert.ToInt32(shape.Type) == CorelConstants.CdrBitmapShape)
+                budget.Include(value, clipped);
             Plate plate = Read(value);
             if (plate != null)
             {
@@ -85,10 +105,10 @@ namespace VanyaTools.Native
             if (Convert.ToInt32(shape.Type) == CorelConstants.CdrGroupShape)
             {
                 bool inherited=affected || Convert.ToInt32(shape.Transparency.Type)!=0 || Convert.ToInt32(shape.Effects.Count)!=0;
-                foreach (object child in Items((object)shape.Shapes)) Collect(child, result, seen, depth + 1,clipped,inherited);
+                foreach (object child in Items((object)shape.Shapes)) Collect(child, result, seen, depth + 1,clipped,inherited,budget);
             }
             if (clip != null)
-                foreach (object child in Items((object)((dynamic)clip).Shapes)) Collect(child, result, seen, depth + 1,true,affected);
+                foreach (object child in Items((object)((dynamic)clip).Shapes)) Collect(child, result, seen, depth + 1,true,affected,budget);
         }
 
         private static Plate Read(object value)

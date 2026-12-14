@@ -49,8 +49,7 @@ namespace VanyaTools.FilmPdf
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Expected one film page.");
                     CheckSize(document.Pages[0], width, height);
-                    PdfTextCurvesGuard.Check(document);
-                    PdfPrintContentGuard.Check(document.Pages[0]);
+                    PdfTextCurvesGuard.Check(document, requirePaint: true);
                     Console.WriteLine("Print PDF helper: phase=input validation, elapsed_ms=" + timing.ElapsedMilliseconds);
                     timing.Restart();
                     if (mode != "preserve")
@@ -87,8 +86,7 @@ namespace VanyaTools.FilmPdf
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Film page count changed.");
                     CheckSize(document.Pages[0], width, height);
-                    PdfTextCurvesGuard.Check(document);
-                    PdfPrintContentGuard.Check(document.Pages[0]);
+                    PdfTextCurvesGuard.Check(document, requirePaint: true);
                     if (selected != null) ProfileAttachment.Check(document, selected);
                     else if (mode != "preserve")
                     {

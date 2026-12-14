@@ -38,6 +38,29 @@ internal static class SpotOrderChecks
             ordinaryLayer.Add("CUT"); ordinaryLayer.Add("white"); ordinaryLayer.Add(null);
             var unchanged = ordinary.PaintOrder().ToArray();
             Check(PrintSpotPlateOrder.Prepare(ordinary.App, ordinary) == 0 && ordinary.Layers.Count == 1 && ordinary.PaintOrder().SequenceEqual(unchanged), "Ordinary artwork or unrelated spots changed");
+            var sub = new ExportPage(new ExportApp());
+            var artwork = sub.CreateLayer("Art");
+            var clip = artwork.Add(null);
+            var bitmap = new ExportShape { Type = 5, Bitmap = new ExportBitmap { SizeWidth = 2000, SizeHeight = 4000 } };
+            clip.PowerClip = new ExportClip { Shapes = new List<ExportShape>{ bitmap } };
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub, out bool fast) && fast, "Small clipped image did not qualify for LZW");
+            var speedSettings=PrintRasterResolution.Settings(300,true,fast).ToDictionary(x=>x.Key,x=>x.Value);
+            var compactSettings=PrintRasterResolution.Settings(300,true).ToDictionary(x=>x.Key,x=>x.Value);
+            Check((int)speedSettings["BitmapCompression"]==1 && compactSettings.Where(p=>p.Key!="BitmapCompression").All(p=>p.Value.Equals(speedSettings[p.Key])), "Fast SUB changed resolution or other output options");
+            var photo=artwork.Add(null);photo.Type=5;photo.Bitmap=new ExportBitmap{SizeWidth=5000,SizeHeight=5000};
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Outer photograph ignored by the bitmap budget");
+            photo.Visible=false;
+            bitmap.Bitmap.SizeWidth=0;
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Unknown bitmap dimensions allowed LZW");
+            bitmap.Bitmap=null;
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Missing bitmap prevented the ZIP fallback");
+            bitmap.Bitmap=new ExportBitmap{SizeWidth=8000,SizeHeight=4000};
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && fast,"32 MP boundary excluded");
+            bitmap.Bitmap.SizeWidth++;
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Bitmap beyond the budget allowed LZW");
+            bitmap.Bitmap.SizeWidth=2000;
+            artwork.Add("CLEAR");
+            Check(PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast && sub.Layers.Count==1, "Spot preflight changed a hidden document or enabled LZW");
             foreach (bool clipped in new[] { false, true })
             {
                 var page = new ExportPage(new ExportApp()); var layer = page.CreateLayer("Art"); var child = layer.Add("WHITE");
@@ -111,6 +134,7 @@ public sealed class ExportLayer
 }
 public sealed class ExportShape
 {
+    public ExportBitmap Bitmap;
     private static int next; public int StaticID = ++next, Type = 3;
     public ExportLayer Layer;public ExportShape Parent;public bool Visible=true;public ExportTransparency Transparency=new ExportTransparency();public ExportEffects Effects=new ExportEffects(); public ExportFill Fill = new ExportFill(); public ExportOutline Outline = new ExportOutline();
     public List<ExportShape> Shapes = new List<ExportShape>(); public ExportClip PowerClip;
@@ -138,6 +162,7 @@ public sealed class ExportRange
     }
 }
 public sealed class ExportFill { public int Type; public ExportColor UniformColor = new ExportColor(); }
+public sealed class ExportBitmap { public int SizeWidth, SizeHeight; }
 public sealed class ExportColor { public bool IsSpot; public string SpotColorName; public double Tint; }
 public sealed class ExportOutline { public int Type; }
 public sealed class ExportClip { public List<ExportShape> Shapes; }

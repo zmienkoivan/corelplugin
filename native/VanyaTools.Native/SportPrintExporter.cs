@@ -106,10 +106,9 @@ namespace VanyaTools.Native
             if(rasterOptions.Enabled && !sub)throw new InvalidOperationException("Общий растр доступен только для SUB.");
             if(rasterOptions.Enabled)dpi=rasterOptions.Dpi;
             bool lossless = selectionOnly || sub;
-            var values = Settings(dpi, false, lossless);
             var previous = new List<KeyValuePair<string, object>>();
             int applied = 0;
-            string temporary = null, staging = null;
+            string temporary = null;
             PrintSelectionWorkspace selectionWorkspace = null;
             var result = new Result();
             bool sourceCleanupFailed = false;
@@ -127,9 +126,6 @@ namespace VanyaTools.Native
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;
                     result.SortedCutContours = selectionWorkspace.SortedCutContours;
-                    // Keep technical inks after
-                    // knockout artwork even when editable WHITE sits underneath.
-                    PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
                 }
                 else
                 {
@@ -140,17 +136,21 @@ namespace VanyaTools.Native
                         app.Optimization = true;
                         selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi,rasterOptions);
                         publisher = selectionWorkspace.Document;
-                        PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
                     }
                 }
                 PrintExportBounds.RequirePage(result.WidthMm, result.HeightMm, selected ? "Выделение" : "Активная страница");
+                // Windowless SUB workspaces already passed the technical ink scan.
+                if (selectionWorkspace != null && !selectionWorkspace.Windowless)
+                    PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
+                bool useLzw = sub && selectionWorkspace?.UseLzw == true;
+                var values = Settings(dpi, false, lossless, useLzw);
 
                 // Acquire settings only after Unit=mm and SetSize. A fresh CDR
                 // initially has default paper dimensions, often A4.
                 settings = (object)publisher.PDFSettings;
                 // Snapshot everything before changing anything. PDF settings
                 // belong to the document and must not affect the next export.
-                if (!selected) foreach (var value in values)
+                if (selectionWorkspace == null) foreach (var value in values)
                     previous.Add(new KeyValuePair<string, object>(value.Key, Get(settings, value.Key)));
                 foreach (var value in values)
                 {
@@ -167,11 +167,13 @@ namespace VanyaTools.Native
                     Convert.ToInt32(page.Index).ToString("000", CultureInfo.InvariantCulture) + " - " +
                     DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "-" + job.Substring(0, 8);
                 string target = AvailablePath(folder, prefix);
-                temporary = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Vanya-print-" + job + ".pdf");
-                staging = System.IO.Path.Combine(folder, ".Vanya-print-" + job + ".partial");
+                // Both callers supply a private local workspace. Rename the
+                // checked file there. The delivery worker stages on the NAS.
+                temporary = System.IO.Path.Combine(folder, "Vanya-print-" + job + ".pdf");
                 Log.Info("Print PDF export: selection=" + selected + ", lossless=" + lossless + ", page=" + page.Index + ", " +
                     result.WidthMm.ToString("0.###", CultureInfo.InvariantCulture) + "x" +
-                    result.HeightMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm, " + dpi + " DPI, PDF.");
+                    result.HeightMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm, " + dpi + " DPI, compression=" +
+                    (useLzw ? "LZW" : lossless ? "ZIP" : "JPEG") + ".");
                 var publishTime = Stopwatch.StartNew();
                 publisher.PublishToPDF(temporary);
                 Log.Info("Print PDF native publication: elapsed_ms=" + publishTime.ElapsedMilliseconds);
@@ -182,12 +184,8 @@ namespace VanyaTools.Native
                         Encoding.ASCII.GetString(header) != "%PDF-")
                         throw new InvalidDataException("CorelDRAW не создал корректный PDF.");
                 }
-                // Native publishing happens outside the watched print folder.
-                // Copy with a non-PDF extension, then rename on the destination
-                // volume only when complete (also works for network folders).
                 long bytes = new FileInfo(temporary).Length;
-                File.Copy(temporary, staging);
-                File.Move(staging, target);
+                File.Move(temporary, target);
                 result.Path = target;
                 result.Bytes = bytes;
                 Log.Info("Sport print export complete: " + System.IO.Path.GetFileName(target) +
@@ -201,7 +199,7 @@ namespace VanyaTools.Native
                 Exception cleanupFailure = null;
                 // Restore compatibility first, since changing it can reset or
                 // constrain the remaining PDF options in Corel.
-                for (int i = 0; !selected && i < applied; i++)
+                for (int i = 0; i < applied && i < previous.Count; i++)
                     try { Set(settings, previous[i].Key, previous[i].Value); }
                     catch (Exception error)
                     { restoreFailed = true; Log.Error("Could not restore PDF setting " + previous[i].Key + ".", error); }
@@ -225,14 +223,11 @@ namespace VanyaTools.Native
                 if (temporary != null)
                     try { if (File.Exists(temporary)) File.Delete(temporary); }
                     catch (Exception error) { Log.Error("Could not remove incomplete print PDF.", error); }
-                if (staging != null)
-                    try { if (File.Exists(staging)) File.Delete(staging); }
-                    catch (Exception error) { Log.Error("Could not remove staged print PDF.", error); }
                 if (cleanupFailure != null) throw cleanupFailure;
             }
         }
 
-        private static IList<KeyValuePair<string, object>> Settings(int dpi, bool selected, bool lossless)
+        private static IList<KeyValuePair<string, object>> Settings(int dpi, bool selected, bool lossless, bool useLzw)
         {
             // Values verified against CdrPDFVBALib in CorelDRAW 2026.
             // PDF 1.7 preserves transparency; only bitmap resolution is capped.
@@ -257,7 +252,7 @@ namespace VanyaTools.Native
                 Pair("Linearize", false), Pair("EncryptType", 0),
                 Pair("PrintPermissions", 2) // pdfPrintPermissionHighResolution
             };
-            settings.InsertRange(3,PrintRasterResolution.Settings(dpi,lossless));
+            settings.InsertRange(3,PrintRasterResolution.Settings(dpi,lossless,useLzw));
             return settings;
         }
 

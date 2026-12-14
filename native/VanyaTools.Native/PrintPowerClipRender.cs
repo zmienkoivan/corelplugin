@@ -46,13 +46,15 @@ namespace VanyaTools.Native
             var vector=new List<bool>();
             foreach(object clip in clips)vector.Add(SubPrintPowerClipVector.IsEligible(clip));
             int rendered=0,native=0,outlines=0;
+            HashSet<int> pageIds=null;
             for(int index=0;index<clips.Count;index++)
             {
                 object clip=clips[index];
                 if(vector[index])
                 {
                     int prepared;
-                    if(SubPrintPowerClipVector.TryPrepare(page,clip,out prepared))
+                    if(pageIds==null)pageIds=SubPrintPowerClipVector.PageIds(page);
+                    if(SubPrintPowerClipVector.TryPrepare(page,clip,pageIds,out prepared))
                     {outlines+=prepared;native++;continue;}
                 }
                 double[] before = Bounds(clip);
@@ -78,6 +80,7 @@ namespace VanyaTools.Native
                 for (int i = 0; i < before.Length; i++)
                     if (Math.Abs(before[i] - after[i]) > PrintExportBounds.TransferToleranceMm)
                         throw Failure("При подготовке PowerClip изменились размер или положение");
+                pageIds=null; // ConvertToBitmapEx may replace an entire subtree.
                 rendered++;
             }
             Log.Info("SUB PowerClip render: clips=" + rendered + ", native_vector=" + native + ", detached_outlines=" + outlines + ", dpi=" + dpi +

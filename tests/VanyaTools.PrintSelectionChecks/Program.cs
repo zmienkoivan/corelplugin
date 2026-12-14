@@ -99,6 +99,19 @@ internal static class Program
         using(var workspace=PrintSelectionWorkspace.Create(render,render.Source,render.Source.ActivePage,
             new FakePrintRange(render,new[]{new FakePrintShape(0,0,10,10)})))
             Reject(()=>render.Output.ActivePage.CreateLayer("unsafe"),"Fixture must reject layer edits in SDK temporary document");
+        foreach (bool white in new[] { false, true })
+        {
+            var app = new FakePrintApp();
+            var ink = new FakePrintShape(10,20,30,40);
+            if (white) { ink.Fill.Type=1; ink.Fill.UniformColor=new ExportColor{IsSpot=true,SpotColorName="WHITE",Tint=80}; }
+            using (var workspace=PrintSelectionWorkspace.Create(app,app.Source,app.Source.ActivePage,
+                new FakePrintRange(app,new[]{ink}),2,renderPowerClips:true))
+            {
+                Check(workspace.Windowless==!white && app.Output.SdkTemporary==!white,"Wrong SUB workspace for plate requirements");
+                Check(app.NativeRangeCopies==(white?2:1),"Unexpected SUB transfer count");
+                if (white) Check(app.FirstCopy.Closed && !app.FirstCopy.Dirty,"Probed SUB document leaked before technical transfer");
+            }
+        }
     }
     private static void PageAdapter()
     {
@@ -110,6 +123,7 @@ internal static class Program
         app.SelectedRange=new FakePrintRange(app);
         using(var workspace=PrintSelectionWorkspace.CreatePage(app,app.Source,page,150))
         {
+            Check(workspace.Windowless && app.Output.SdkTemporary,"Whole-page SUB opened a visible workspace");
             Equal(workspace.PageWidthMm,210,"Whole-page width preserved");Equal(workspace.PageHeightMm,297,"Whole-page height preserved");
             Equal(app.Output.ActiveLayer.Range.Left,app.Output.ActivePage.LeftX-4,"Off-page left preserved for cropping");
             Equal(app.Output.ActiveLayer.Range.Bottom,app.Output.ActivePage.BottomY+18,"Page-relative position preserved");
@@ -180,6 +194,9 @@ namespace VanyaTools.Native
 }
 public sealed class FakePrintShape
 {
+    public ExportFill Fill = new ExportFill(); public ExportOutline Outline = new ExportOutline();
+    public void GetBoundingBox(out double x,out double y,out double w,out double h,bool outline)
+    {x=Left;y=Bottom;w=Width;h=Height;}
     private static int _next;public int StaticID {get;}=System.Threading.Interlocked.Increment(ref _next);
     public FakePrintApp App;public FakePrintLayer Layer;public int Type=3;public bool Deleted,Visible=true;public string Glyphs,Color;
     public List<FakePrintShape> Shapes=new List<FakePrintShape>(),Definition=new List<FakePrintShape>();public object[] Effects=new object[0];
@@ -189,7 +206,7 @@ public sealed class FakePrintShape
     public IEnumerable<FakePrintShape> All()=>new[]{this}.Concat(Shapes.SelectMany(s=>s.All())).Concat(PowerClip?.Shapes.SelectMany(s=>s.All())??Enumerable.Empty<FakePrintShape>());
     public FakePrintShape Copy(double x=175,double y=-81,bool transfer=true)
     {
-        var copy=new FakePrintShape(Left+x,Bottom+y,Width,Height){App=App,Type=Type,Glyphs=transfer&&Type==6?"substituted font":Glyphs,Color=Color,
+        var copy=new FakePrintShape(Left+x,Bottom+y,Width,Height){App=App,Type=Type,Fill=Fill,Glyphs=transfer&&Type==6?"substituted font":Glyphs,Color=Color,
             Shapes=Shapes.Select(s=>s.Copy(x,y,transfer)).ToList(),Definition=Definition.Select(s=>s.Copy(x,y,transfer)).ToList()};
         if(PowerClip!=null)copy.PowerClip=new FakePrintClip(PowerClip.Shapes.Select(s=>s.Copy(x,y,transfer)));
         return copy;
@@ -223,6 +240,7 @@ public sealed class FakePrintRange:IEnumerable
         if(_app.Failure=="CloneSource")return _app.Source;
         if(_app.Failure=="CloneFail")throw new InvalidOperationException("Synthetic native copy failure");
         var output=_app.CreateDocument();
+        if (_app.FirstCopy==null) _app.FirstCopy=output;
         output.SdkTemporary=temporary;
         output.ActiveLayer.Range=new FakePrintRange(_app,Items.Select(s=>s.Copy()));
         if(_app.Failure=="CloneScale")output.ActiveLayer.Range.Items[0].Width+=1;
@@ -285,6 +303,7 @@ public sealed class FakePrintDocument
 }
 public sealed class FakePrintApp
 {
+    public FakePrintDocument FirstCopy;
     public string Failure;public readonly FakePrintDocument Source;public FakePrintDocument Output,Current;
     public int ConvertedInSource;public bool ConvertedInOutput;public FakePrintRange SelectedRange;
     public int NativeRangeCopies,ClipboardReads,ClipboardWrites;public bool LastNativeCopyWasTemporary;

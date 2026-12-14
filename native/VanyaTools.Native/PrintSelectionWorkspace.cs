@@ -22,6 +22,8 @@ namespace VanyaTools.Native
         internal double PageHeightMm { get; private set; }
         internal string Warning { get; private set; }
         internal int SortedCutContours { get; private set; }
+        internal bool Windowless { get; private set; }
+        internal bool UseLzw { get; private set; }
         internal bool SourceCleanupFailed => _textSnapshot?.CleanupFailed == true || _rasterSnapshot?.CleanupFailed == true;
 
         private PrintSelectionWorkspace(object source, object page, object selection)
@@ -67,11 +69,26 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                // SUB may create independent outline curves on the existing
-                // layer. Use a fully editable owned document for that SDK work.
-                bool temporary = !editableCopy && !sortCutContours && !flatten && !renderPowerClips;
+                bool temporary = !editableCopy && !sortCutContours;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
+                if (temporary && renderPowerClips)
+                {
+                    // SUB only creates ordinary curves on the existing layer.
+                    // Scan here once. A new spot layer requires a normal document.
+                    if (PrintSpotPlateOrder.NeedsTechnicalLayers(native.Page, out bool useLzw))
+                    {
+                        dynamic hidden = native.Document;
+                        hidden.Dirty = false;
+                        hidden.Close();
+                        workspace._document = null;
+                        temporary = false;
+                        native = PrintNativeCopy.Create(source, printRange, temporary);
+                        workspace._document = native.Document;
+                    }
+                    workspace.UseLzw = useLzw && !flatten;
+                }
+                workspace.Windowless = temporary;
                 dynamic targetPage = native.Page, copied = native.Shapes;
                 workspace.Page = native.Page;
                 PrintExportBounds pasted = ReadBounds((object)copied);
@@ -113,7 +130,8 @@ namespace VanyaTools.Native
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
-                if (renderPowerClips && !flatten) PrintPowerClipRender.Prepare((object)targetPage, renderDpi);
+                if (renderPowerClips && !flatten && PrintPowerClipRender.Prepare((object)targetPage, renderDpi) != 0)
+                    workspace.UseLzw = false; // The newly rendered clip may be much larger than its inputs.
                 if (sortCutContours) workspace.SortedCutContours = UvCutContourOrder.Sort(application, (object)targetPage);
                 return workspace;
             }
