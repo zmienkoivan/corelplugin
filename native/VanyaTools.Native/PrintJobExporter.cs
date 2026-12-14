@@ -12,11 +12,12 @@ namespace VanyaTools.Native
     internal static class PrintJobExporter
     {
         internal static async Task<SportPrintExporter.Result> Export(string folder, int dpi, int button,
-            PrintIccOptions options, Func<string, bool> confirmPage)
+            PrintIccOptions options, Func<string, bool> confirmPage, SubPrintRasterOptions subRaster = null)
         {
             folder = PrintExportSettings.NormalizeFolder(folder);
             if (String.IsNullOrWhiteSpace(folder)) throw new InvalidOperationException("Укажите папку этой кнопки в настройках печати.");
             options = (options ?? new PrintIccOptions()).Copy();
+            subRaster=(subRaster??new SubPrintRasterOptions()).Copy();subRaster.Validate();
             using (var activity = WorkTimeRuntime.BeginOperation(null, "Отправка в очередь " +
                 (button == 0 ? "SUB" : button == 1 ? "DTF красная" : button == 2 ? "DTF синяя" : button == 3 ? "UV зелёная" : "UV жёлтая")))
             {
@@ -45,7 +46,7 @@ namespace VanyaTools.Native
                     // empty transparent margin, never a scale change or a white rectangle.
                     result = SportPrintExporter.Export(workspace, dpi, true, button != 0, processName: process,
                         confirmPage: confirmPage, selectionMarginMm: PrintExportBounds.QueueSafetyMarginMm,
-                        sortCutContours: UvCutContourOrder.ForButton(button));
+                        sortCutContours: UvCutContourOrder.ForButton(button), subRaster:button==0?subRaster:null);
                     Next("ICC input");
                     if (options.Mode != PrintIccMode.Preserve)
                     {

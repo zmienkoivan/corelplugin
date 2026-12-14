@@ -20,6 +20,12 @@ namespace VanyaTools.Native
         private readonly TextBlock[] _folders = new TextBlock[5];
         private readonly TextBlock _result;
         private readonly ComboBox _quality;
+        private readonly List<SubRasterControls> _subRasterControls = new List<SubRasterControls>();
+        private sealed class SubRasterControls
+        {
+            internal CheckBox Enabled;
+            internal ComboBox Model, Dpi;
+        }
         private readonly DispatcherTimer _selectionWatch = new DispatcherTimer(DispatcherPriority.Background) {
             Interval = TimeSpan.FromMilliseconds(500) };
         private bool _busy, _refreshing, _tabLoaded, _quickLoaded;
@@ -39,10 +45,11 @@ namespace VanyaTools.Native
                 if (!_refreshing) Safe(() => _settings.SetQuality(_quality.SelectedIndex == 1 ? 150 : 300));
             };
             _panel.Children.Add(_quality);
+            _panel.Children.Add(CreateSubRasterControls());
             AddJob(0, "Экспортировать PDF для печати", null);
             DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
-                "Работает с любыми документами CorelDRAW. Векторы сохраняются, текст выводится кривыми, растры сжимаются JPEG 95% и ограничиваются выбранным DPI.");
+                "Работает с любыми документами CorelDRAW. Текст выводится кривыми. Для SUB можно включить общий растр с тенями и выбрать его цветовую модель и DPI.");
             _quickPanel = DockerLayout.ToolGroup("Очередь печати", "Отправка файлов в очередь печати. " +
                 "DTF/UV — выделение, SUB — выделение или активный лист. Папки очередей задаются в настройках.");
             var quick = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 5 };
@@ -52,6 +59,7 @@ namespace VanyaTools.Native
             quick.Children.Add(CreateJobButton(4, "UV · жёлтая", Color.FromRgb(242, 201, 76), true));
             quick.Children.Add(CreateJobButton(0, "Сублимация", Color.FromRgb(88, 101, 116), true));
             _quickPanel.Children.Add(quick);
+            _quickPanel.Children.Add(CreateSubRasterControls());
             _result = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             _panel.Children.Add(_result);
             _settings.Changed += Refresh; Refresh();
@@ -66,6 +74,37 @@ namespace VanyaTools.Native
 
         private static TextBlock Title(string text) => new TextBlock { Text = text, FontSize = 14,
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 5) };
+
+        private FrameworkElement CreateSubRasterControls()
+        {
+            var controls = new SubRasterControls {
+                Enabled = new CheckBox { Content = "SUB · Преобразовать в растр", FontSize = 11,
+                    Margin = new Thickness(1, 5, 0, 3) },
+                Model = new ComboBox { ItemsSource = new[] { "RGB", "CMYK" }, MinHeight = 27,
+                    FontSize = 11, Margin = new Thickness(0, 0, 3, 0) },
+                Dpi = new ComboBox { ItemsSource = new[] { "150 DPI", "300 DPI", "600 DPI" },
+                    MinHeight = 27, FontSize = 11 }
+            };
+            var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 5),
+                ToolTip = "Только для SUB: объединяет рисунок и тени в один растр на белом фоне. Исходный макет сохраняется. Параметры запоминаются на этом ПК." };
+            panel.Children.Add(controls.Enabled);
+            var row = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 2 };
+            row.Children.Add(controls.Model); row.Children.Add(controls.Dpi); panel.Children.Add(row);
+            void Save()
+            {
+                bool enabled = controls.Enabled.IsChecked == true;
+                controls.Model.IsEnabled = controls.Dpi.IsEnabled = enabled;
+                if (_refreshing) return;
+                Safe(() => _settings.SetSubRaster(new SubPrintRasterOptions {
+                    Enabled = enabled, Cmyk = controls.Model.SelectedIndex == 1,
+                    Dpi = controls.Dpi.SelectedIndex == 0 ? 150 : controls.Dpi.SelectedIndex == 2 ? 600 : 300
+                }));
+            }
+            controls.Enabled.Checked += (_, __) => Save(); controls.Enabled.Unchecked += (_, __) => Save();
+            controls.Model.SelectionChanged += (_, __) => Save(); controls.Dpi.SelectionChanged += (_, __) => Save();
+            _subRasterControls.Add(controls);
+            return panel;
+        }
 
         private void AddJob(int index, string text, Color? color)
         {
@@ -129,6 +168,14 @@ namespace VanyaTools.Native
                     _folders[i].ToolTip = path;
                 }
                 _quality.SelectedIndex = _settings.PrintDpi == 150 ? 1 : 0;
+                var raster = _settings.SubRasterFor();
+                foreach (var controls in _subRasterControls)
+                {
+                    controls.Enabled.IsChecked = raster.Enabled;
+                    controls.Model.SelectedIndex = raster.Cmyk ? 1 : 0;
+                    controls.Dpi.SelectedIndex = raster.Dpi == 150 ? 0 : raster.Dpi == 600 ? 2 : 1;
+                    controls.Model.IsEnabled = controls.Dpi.IsEnabled = raster.Enabled;
+                }
                 foreach (var job in _jobs)
                 {
                     string[] names = { "Сублимация / печать PDF", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
@@ -137,7 +184,9 @@ namespace VanyaTools.Native
                         (job.Key == 0 ? "PDF 1:1: выделение или активная страница после подтверждения" :
                             "PDF 1:1: только выделение. Выделите объекты в Corel, чтобы включить кнопку.") + "\n" +
                         (String.IsNullOrWhiteSpace(path) ? "Папка не выбрана. Откройте настройки печати." : path) + "\n" +
-                        _settings.IccFor(job.Key).Description + (job.Key == 4 ? "\nКонтуры CUT: ряды сверху вниз, направление чередуется." : ""),
+                        _settings.IccFor(job.Key).Description + (job.Key == 0 && raster.Enabled ?
+                            "\nОбщий растр: " + (raster.Cmyk ? "CMYK" : "RGB") + " · " + raster.Dpi + " DPI · белый фон." : "") +
+                        (job.Key == 4 ? "\nКонтуры CUT: ряды сверху вниз, направление чередуется." : ""),
                         MaxWidth = 380, TextWrapping = TextWrapping.Wrap };
                 }
             }
@@ -200,7 +249,8 @@ namespace VanyaTools.Native
                 var result = await PrintJobExporter.Export(folder, _settings.PrintDpi == 150 ? 150 : 300, index,
                     _settings.IccFor(index), question => MessageBox.Show(question,
                         "Сублимация · печать активного листа", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                        MessageBoxResult.No) == MessageBoxResult.Yes);
+                        MessageBoxResult.No) == MessageBoxResult.Yes,
+                    subRaster: index == 0 ? _settings.SubRasterFor() : null);
                 string text = "PDF 1:1 · " + result.WidthMm.ToString("0.##") + "×" + result.HeightMm.ToString("0.##") +
                     " мм · " + (result.Bytes / 1048576.0).ToString("0.##") + " МБ\n" + result.Path;
                 if (result.SortedCutContours > 0) text += "\nCUT: " + result.SortedCutContours + " контуров · сверху вниз змейкой.";

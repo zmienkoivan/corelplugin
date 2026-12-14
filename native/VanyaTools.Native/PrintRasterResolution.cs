@@ -7,7 +7,7 @@ namespace VanyaTools.Native
     {
         internal static IList<KeyValuePair<string,object>> Settings(int dpi,bool lossless)
         {
-            if(dpi!=150 && dpi!=300)throw new ArgumentException("Выберите качество экспорта 150 или 300 DPI.");
+            if(dpi!=150 && dpi!=300 && dpi!=600)throw new ArgumentException("Выберите качество экспорта 150, 300 или 600 DPI.");
             // ZIP preserves the resampled bitmap without JPEG artefacts. It
             // must not disable the selected output resolution: tiny placements
             // can otherwise carry thousands of DPI into every repeated sticker.

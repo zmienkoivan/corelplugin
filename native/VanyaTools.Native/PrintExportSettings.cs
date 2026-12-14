@@ -18,6 +18,7 @@ namespace VanyaTools.Native
         public string UvGreenFolder { get; set; } = "";
         public string UvYellowFolder { get; set; } = "";
         public int PrintDpi { get; set; } = 300;
+        public SubPrintRasterOptions SubRaster { get; set; } = new SubPrintRasterOptions();
         public PrintIccOptions[] Icc { get; set; } = new PrintIccOptions[5];
         internal event Action Changed;
 
@@ -39,6 +40,12 @@ namespace VanyaTools.Native
         {
             if (index < 0 || index >= 5) throw new ArgumentOutOfRangeException(nameof(index));
             return Icc != null && index < Icc.Length && Icc[index] != null ? Icc[index].Copy() : new PrintIccOptions();
+        }
+        internal SubPrintRasterOptions SubRasterFor()
+        {
+            var value = SubRaster?.Copy() ?? new SubPrintRasterOptions();
+            if (value.Dpi != 150 && value.Dpi != 300 && value.Dpi != 600) value.Dpi = 300;
+            return value;
         }
         private PrintIccOptions[] CopyIcc()
         {
@@ -82,9 +89,16 @@ namespace VanyaTools.Native
             var next = Snapshot(); next.PrintDpi = dpi == 150 ? 150 : 300; Commit(next);
         }
 
+        internal void SetSubRaster(SubPrintRasterOptions options)
+        {
+            var value = options?.Copy() ?? new SubPrintRasterOptions();
+            value.Validate();
+            var next = Snapshot(); next.SubRaster = value; Commit(next);
+        }
+
         private PrintExportSettings Snapshot() => new PrintExportSettings { PrintFolder = PrintFolder,
             DtfBlueFolder = DtfBlueFolder, DtfRedFolder = DtfRedFolder, UvGreenFolder = UvGreenFolder,
-            UvYellowFolder = UvYellowFolder, PrintDpi = PrintDpi, Icc = CopyIcc() };
+            UvYellowFolder = UvYellowFolder, PrintDpi = PrintDpi, SubRaster = SubRasterFor(), Icc = CopyIcc() };
 
         private void Commit(PrintExportSettings next)
         {
@@ -92,7 +106,7 @@ namespace VanyaTools.Native
             File.WriteAllText(SettingsPath, new JavaScriptSerializer().Serialize(next));
             PrintFolder = next.PrintFolder; DtfBlueFolder = next.DtfBlueFolder;
             DtfRedFolder = next.DtfRedFolder; UvGreenFolder = next.UvGreenFolder;
-            UvYellowFolder = next.UvYellowFolder; PrintDpi = next.PrintDpi; Icc = next.CopyIcc();
+            UvYellowFolder = next.UvYellowFolder; PrintDpi = next.PrintDpi; SubRaster = next.SubRasterFor(); Icc = next.CopyIcc();
             Changed?.Invoke();
         }
 

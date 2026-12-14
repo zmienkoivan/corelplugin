@@ -28,7 +28,8 @@ namespace VanyaTools.Native
 
         internal static PrintSelectionWorkspace Create(object application, object source, object page, object selection,
             double safetyMarginMm = 0, bool sortCutContours = false, bool renderPowerClips = false, int renderDpi = 300,
-            PrintExportBounds pageFrame = null, object restoreSelection = null, bool editableCopy = false)
+            PrintExportBounds pageFrame = null, object restoreSelection = null, bool editableCopy = false,
+            SubPrintRasterOptions subRaster = null)
         {
             var phase = Stopwatch.StartNew();
             Log.Info("Print selection preparation started.");
@@ -45,9 +46,6 @@ namespace VanyaTools.Native
                 // Curve ink bounds can legitimately be tighter than a text
                 // frame. Size/position the output from the prepared geometry.
                 workspace.Bounds = ReadBounds(printRange);
-                PrintExportBounds sheet = pageFrame ?? PrintExportBounds.PaddedPage(workspace.Bounds, safetyMarginMm);
-                PrintExportBounds.RequirePage(sheet.Width, sheet.Height, "Страница печати");
-                workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
                 Log.Info("Print source ink bounds (including outlines): " + PrintExportBounds.Position(
                     workspace.Bounds.Left, workspace.Bounds.Bottom, workspace.Bounds.Width, workspace.Bounds.Height) +
                     "; transparent safety margin=" + safetyMarginMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm.");
@@ -57,7 +55,8 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                bool temporary = !editableCopy && !sortCutContours;
+                bool flatten = subRaster?.Enabled == true;
+                bool temporary = !editableCopy && !sortCutContours && !flatten;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
                 dynamic targetPage = native.Page, copied = native.Shapes;
@@ -65,6 +64,21 @@ namespace VanyaTools.Native
                 PrintExportBounds pasted = ReadBounds((object)copied);
                 PrintExportBounds.RequireSameSize(workspace.Bounds.Width, workspace.Bounds.Height,
                     pasted.Width, pasted.Height, "После переноса выделения");
+                if(flatten)
+                {
+                    // Copy origins can differ. Keep source-space coordinates
+                    // for page placement, but crop/render in the copy's space.
+                    double dx=pasted.Left-workspace.Bounds.Left,dy=pasted.Bottom-workspace.Bounds.Bottom;
+                    PrintExportBounds crop=pageFrame==null?null:new PrintExportBounds{Left=pageFrame.Left+dx,Bottom=pageFrame.Bottom+dy,
+                        Width=pageFrame.Width,Height=pageFrame.Height};
+                    object raster=SubPrintRaster.Prepare(application,(object)targetPage,subRaster,crop);
+                    copied=app.CreateShapeRange();copied.Add((dynamic)raster);
+                    pasted=ReadBounds((object)copied);
+                    workspace.Bounds=new PrintExportBounds{Left=pasted.Left-dx,Bottom=pasted.Bottom-dy,Width=pasted.Width,Height=pasted.Height};
+                }
+                PrintExportBounds sheet = pageFrame ?? PrintExportBounds.PaddedPage(workspace.Bounds, safetyMarginMm);
+                PrintExportBounds.RequirePage(sheet.Width, sheet.Height, "Страница печати");
+                workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
                 Log.Info("Print selection native range copy: clipboard=false, temporary=" + temporary + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
                 targetPage.SetSize(workspace.PageWidthMm, workspace.PageHeightMm);
@@ -97,14 +111,14 @@ namespace VanyaTools.Native
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
-                if (renderPowerClips) PrintPowerClipRender.Prepare((object)targetPage, renderDpi);
+                if (renderPowerClips && !flatten) PrintPowerClipRender.Prepare((object)targetPage, renderDpi);
                 if (sortCutContours) workspace.SortedCutContours = UvCutContourOrder.Sort(application, (object)targetPage);
                 return workspace;
             }
             catch { workspace.Dispose(); throw; }
         }
 
-        internal static PrintSelectionWorkspace CreatePage(object application, object source, object page, int dpi)
+        internal static PrintSelectionWorkspace CreatePage(object application, object source, object page, int dpi, SubPrintRasterOptions subRaster = null)
         {
             dynamic app = application, originalPage = page;
             dynamic range = app.CreateShapeRange();
@@ -116,7 +130,7 @@ namespace VanyaTools.Native
             var frame = new PrintExportBounds { Left = Convert.ToDouble(originalPage.LeftX), Bottom = Convert.ToDouble(originalPage.BottomY),
                 Width = Convert.ToDouble(originalPage.SizeWidth), Height = Convert.ToDouble(originalPage.SizeHeight) };
             return Create(application, source, page, (object)range, renderPowerClips: true, renderDpi: dpi,
-                pageFrame: frame, restoreSelection: (object)app.CreateShapeRange());
+                pageFrame: frame, restoreSelection: (object)app.CreateShapeRange(), subRaster:subRaster);
         }
 
         private static PrintExportBounds ReadBounds(object range)

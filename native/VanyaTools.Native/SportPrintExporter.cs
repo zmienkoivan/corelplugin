@@ -52,7 +52,7 @@ namespace VanyaTools.Native
         // DTF/UV deliberately have no fallback from an empty selection to a whole page.
         internal static Result Export(string folder, int dpi, bool selectionOrPage,
             bool selectionOnly, bool sportPage = false, string processName = "DTF", Func<string, bool> confirmPage = null,
-            double selectionMarginMm = 0, bool sortCutContours = false)
+            double selectionMarginMm = 0, bool sortCutContours = false, SubPrintRasterOptions subRaster = null)
         {
             if (dpi != 150 && dpi != 300)
                 throw new InvalidOperationException("Выберите качество экспорта 150 или 300 DPI.");
@@ -102,6 +102,9 @@ namespace VanyaTools.Native
             // Selected objects are exported from an ordinary, explicitly sized
             // temporary page. PDF's selection mode is unreliable in Focus mode.
             bool sub = String.Equals(processName, "SUB", StringComparison.OrdinalIgnoreCase);
+            var rasterOptions=(subRaster??new SubPrintRasterOptions()).Copy();rasterOptions.Validate();
+            if(rasterOptions.Enabled && !sub)throw new InvalidOperationException("Общий растр доступен только для SUB.");
+            if(rasterOptions.Enabled)dpi=rasterOptions.Dpi;
             bool lossless = selectionOnly || sub;
             var values = Settings(dpi, false, lossless);
             var previous = new List<KeyValuePair<string, object>>();
@@ -119,7 +122,7 @@ namespace VanyaTools.Native
                     app.Optimization = true;
                     selectionWorkspace = PrintSelectionWorkspace.Create((object)app, (object)document, (object)page, (object)selection,
                         selectionMarginMm, sortCutContours,
-                        renderPowerClips: sub, renderDpi: dpi, editableCopy: !sub);
+                        renderPowerClips: sub, renderDpi: dpi, editableCopy: !sub, subRaster:rasterOptions);
                     publisher = selectionWorkspace.Document;
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;
@@ -132,10 +135,10 @@ namespace VanyaTools.Native
                 {
                     result.WidthMm = Convert.ToDouble(page.SizeWidth);
                     result.HeightMm = Convert.ToDouble(page.SizeHeight);
-                    if (sub && PrintPowerClipRender.HasClips((object)page))
+                    if (sub && (rasterOptions.Enabled || PrintPowerClipRender.HasClips((object)page)))
                     {
                         app.Optimization = true;
-                        selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi);
+                        selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi,rasterOptions);
                         publisher = selectionWorkspace.Document;
                         PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
                     }
