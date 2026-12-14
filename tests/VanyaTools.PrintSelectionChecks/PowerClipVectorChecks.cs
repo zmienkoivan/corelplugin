@@ -64,12 +64,38 @@ internal static class PowerClipVectorChecks
         technical.PowerClip.Shapes[0].Fill.UniformColor.IsSpot=true;technical.PowerClip.Shapes[0].Fill.UniformColor.SpotColorName="WHITE";
         Reject(()=>PrintPowerClipRender.Prepare(inks.Page,300),"Technical ink inside a native branch accepted");
         Check(inks.Created==0&&inks.RasterCalls==0,"Technical ink rejected after edits");
-        foreach(string failure in new[]{"alias","clip-children","parents","geometry","null-ring","existing-ring","ring-bounds","child-geometry","child-ids"})
+        foreach(string failure in new[]{"alias","clip-children","parents","geometry","null-ring","existing-ring","child-geometry","child-ids"})
         {
             var scene=new VectorScene{Failure=failure};var frame=scene.Frame();if(failure=="parents")scene.Group(frame);
             Reject(()=>PrintPowerClipRender.Prepare(scene.Page,300),"Invalid native result accepted: "+failure);
             Check(scene.RasterCalls==0,"Native failure silently fell back after mutation: "+failure);
             Check(scene.Deleted==0,"Native failure deleted an existing control: "+failure);
+        }
+        foreach(bool separate in new[]{false,true})foreach(bool nested in new[]{false,true})
+        {
+            var scene=new VectorScene{Failure="ring-bounds",SeparateResult=separate};var frame=scene.Frame();scene.MismatchFrame=frame;
+            VectorShape inner=null;if(nested){inner=scene.Frame();scene.Attach(inner,frame);}
+            var ids=scene.ExistingShapes().Select(s=>s.StaticID).OrderBy(id=>id).ToArray();
+            Check(PrintPowerClipRender.Prepare(scene.Page,300)==1,"Verified bounds rollback did not composite its outer branch");
+            Check(scene.RasterCalls==1&&scene.AtRasterIds.SequenceEqual(ids),"Fallback retained a generated ring or lost original artwork");
+            Check(frame.Outline.Type==1&&(!nested||inner.Outline.Type==1),"Fallback failed to restore all nested outline styles");
+            Check(frame.PowerClip.Shapes.Count==(nested?2:1),"Fallback changed original clip child IDs");
+            Check(scene.Restored==(nested?2:1),"Nested style transaction was not fully rolled back");
+        }
+        var mixed=new VectorScene{Failure="ring-bounds"};var good=mixed.Frame();var bad=mixed.Frame();mixed.MismatchFrame=bad;
+        Check(PrintPowerClipRender.Prepare(mixed.Page,300)==1,"One nonstandard edge rasterized more than its outer branch");
+        var goodRing=mixed.Rings.Single(r=>r.Source==good);
+        Check(mixed.ById(goodRing.StaticID)!=null&&good.Outline.Type==0&&bad.Outline.Type==1,"Rollback deleted a previously committed neighboring vector branch");
+        Check(mixed.Created==2&&mixed.RasterCalls==1,"Mixed native/fallback routing did unexpected work");
+        var symmetric=new VectorScene{Failure="symmetric-shrink"};symmetric.Frame();
+        Check(PrintPowerClipRender.Prepare(symmetric.Page,300)==0&&symmetric.RasterCalls==0,"Each edge within .012 mm was rejected by the summed .024 mm width change");
+        var edge=new VectorScene{Failure="one-edge"};edge.Frame();
+        Check(PrintPowerClipRender.Prepare(edge.Page,300)==1&&edge.RasterCalls==1,"One physical edge moving .021 mm bypassed the .02 mm guard");
+        foreach(string failure in new[]{"rollback-style","rollback-delete","rollback-width"})
+        {
+            var scene=new VectorScene{Failure=failure};scene.MismatchFrame=scene.Frame();
+            Reject(()=>PrintPowerClipRender.Prepare(scene.Page,300),"Incomplete rollback allowed publication: "+failure);
+            Check(scene.RasterCalls==0,"Incomplete rollback entered legacy raster fallback: "+failure);
         }
         Console.WriteLine("PowerClip vector preparation checks passed: "+checks+". Structural doubles; no Corel or customer artwork.");
     }
@@ -87,7 +113,13 @@ public sealed class VectorOutline
 {
     public VectorShape Owner;public int Type,Justification=2;public double Width=3;public bool BehindFill;public VectorColor Color=new VectorColor();
     public VectorOutline GetCopy()=>new VectorOutline{Type=Type,Width=Width,Justification=Justification,BehindFill=BehindFill,Color=Color};
-    public void CopyAssign(VectorOutline source){Type=source.Type;Width=source.Width;Justification=source.Justification;BehindFill=source.BehindFill;Color=source.Color;}
+    public void CopyAssign(VectorOutline source)
+    {
+        bool restore=Owner!=null&&Owner.Source==null&&Owner.PowerClip!=null;
+        if(restore&&Owner.Scene.Failure=="rollback-style")throw new InvalidOperationException("Injected native style restore failure");
+        Type=source.Type;Width=source.Width;Justification=source.Justification;BehindFill=source.BehindFill;Color=source.Color;
+        if(restore){Owner.Scene.Restored++;if(Owner.Scene.Failure=="rollback-width")Width+=1;}
+    }
     public void SetNoOutline(){Type=0;}
     public VectorShape ConvertToObject()
     {
@@ -99,7 +131,9 @@ public sealed class VectorOutline
         var ink=Owner.Geometry.ToArray();if(Type!=0&&Justification==2){ink[0]-=Width;ink[1]-=Width;ink[2]+=Width*2;ink[3]+=Width*2;}VectorShape ring=Owner;
         if(scene.SeparateResult){ring=scene.New(3);ring.Source=Owner.Source;Owner.Outline.Type=0;}
         ring.Geometry=ink;ring.Fill.Type=1;ring.Outline.Type=0;ring.IsRing=true;
-        if(scene.Failure=="ring-bounds")ring.Geometry[2]+=1;
+        if((scene.Failure=="ring-bounds" || (scene.Failure??"").StartsWith("rollback-"))&&(scene.MismatchFrame==null||scene.MismatchFrame==ring.Source))ring.Geometry[2]+=1;
+        if(scene.Failure=="symmetric-shrink"){ring.Geometry[0]+=.012;ring.Geometry[1]+=.012;ring.Geometry[2]-=.024;ring.Geometry[3]-=.024;}
+        if(scene.Failure=="one-edge"){ring.Geometry[0]+=.021;ring.Geometry[2]-=.021;}
         if(scene.Failure=="child-geometry")ring.Source.PowerClip.Shapes[0].Geometry[0]+=1;
         if(scene.Failure=="child-ids")
         {
@@ -165,10 +199,10 @@ public sealed class VectorShape
         if(PowerClipParent!=null){PowerClipParent.PowerClip.Implicit=Scene.Descriptor();PowerClipParent.PowerClip.Shapes.Add(this);}
         else if(ExplicitGroup!=null)ExplicitGroup.Shapes.Add(this);else Scene.Roots.Add(this);
     }
-    public void Delete(){Scene.Deleted++;Scene.Remove(this);}
+    public void Delete(){if(IsRing&&Scene.Failure=="rollback-delete")throw new InvalidOperationException("Injected native curve delete failure");Scene.Deleted++;Scene.Remove(this);}
     public VectorShape ConvertToBitmapEx(int mode,bool dithered,bool transparent,int dpi,int aa,bool profile,bool overprint,int limit)
     {
-        Scene.RasterCalls++;var b=Bounds(true);var raster=Scene.New(5);raster.Geometry=b;
+        Scene.AtRasterIds=Scene.ExistingShapes().Select(s=>s.StaticID).OrderBy(id=>id).ToArray();Scene.RasterCalls++;var b=Bounds(true);var raster=Scene.New(5);raster.Geometry=b;
         raster.Bitmap=new VectorBitmap{Image=new VectorImage{Width=Math.Ceiling(b[2]*dpi/25.4),Height=Math.Ceiling(b[3]*dpi/25.4)}};return raster;
     }
     public void SetSize(double width,double height){Geometry[2]=width;Geometry[3]=height;}
@@ -177,7 +211,7 @@ public sealed class VectorShape
 public sealed class VectorScene
 {
     public List<VectorShape> Roots=new List<VectorShape>(),CreatedCurves=new List<VectorShape>(),Rings=new List<VectorShape>();
-    public VectorPage Page;public VectorLayer Layer;public bool SeparateResult,ZeroNestedInk;public string Failure;public int Created,Converted,Deleted,RasterCalls;
+    public VectorPage Page;public VectorLayer Layer;public bool SeparateResult,ZeroNestedInk;public string Failure;public int Created,Converted,Deleted,RasterCalls,Restored;public VectorShape MismatchFrame;public int[] AtRasterIds;
     public VectorScene(){Page=new VectorPage{Scene=this};Layer=new VectorLayer{Scene=this};}
     public VectorShape New(int type){var shape=new VectorShape{Scene=this,Type=type};Roots.Add(shape);return shape;}
     public VectorShape Descriptor()=>new VectorShape{Scene=this,Type=7};

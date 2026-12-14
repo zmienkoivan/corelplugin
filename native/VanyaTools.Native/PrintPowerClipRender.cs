@@ -51,8 +51,9 @@ namespace VanyaTools.Native
                 object clip=clips[index];
                 if(vector[index])
                 {
-                    outlines+=SubPrintPowerClipVector.Prepare(page,clip);native++;
-                    continue;
+                    int prepared;
+                    if(SubPrintPowerClipVector.TryPrepare(page,clip,out prepared))
+                    {outlines+=prepared;native++;continue;}
                 }
                 double[] before = Bounds(clip);
                 double pixelWidth = Math.Ceiling(before[2] * dpi / 25.4);
