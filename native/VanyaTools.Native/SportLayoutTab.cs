@@ -58,6 +58,7 @@ namespace VanyaTools.Native
             public bool CutDxfSingleColor { get; set; }
             public string CutDxfColorHex { get; set; }
             public int PrintDpi { get; set; }
+            public bool RemovePrintIcc { get; set; }
             public string FontName { get; set; }
             public bool FrontNameOnRight { get; set; }
             public int FrontNameCase { get; set; }
@@ -112,7 +113,7 @@ namespace VanyaTools.Native
             _cutMaxPageLength, _cutGap, _printFolder, _cutFolder;
         private readonly TextBox _tagWidth, _tagHeight, _tagBridge, _tagLetter, _tagFirstOffset, _tagSizeStep, _tagLabelHex;
         private readonly Button _tagLabelColor;
-        private readonly ComboBox _nameSide, _frontCase, _batchSize, _printQuality;
+        private readonly ComboBox _nameSide, _frontCase, _batchSize, _printQuality, _printIcc;
         private readonly ComboBox _artworkLimit, _artworkCapture;
         private readonly ComboBox _nestingMode, _groupingMode, _cutNestingMode, _cutGroupingMode;
         private readonly TextBlock _pdfProgress;
@@ -356,6 +357,10 @@ namespace VanyaTools.Native
             pdf.Children.Add(DockerLayout.Trailing(_printFolder, _choosePrintFolder));
             _printQuality = new ComboBox { MinHeight = 27, ItemsSource = new[] { "150 DPI · компактно", "300 DPI · подробно" }, SelectedIndex = 0 };
             UiLabeled(pdf, "Растры в PDF", _printQuality);
+            _printIcc = new ComboBox { MinHeight = 27, SelectedIndex = 0,
+                ItemsSource = new[] { PrintIccOptions.PreserveTitle, PrintIccOptions.RemoveTitle },
+                ToolTip = new TextBlock { Text = PrintIccOptions.Help, TextWrapping = TextWrapping.Wrap, MaxWidth = 350 } };
+            UiLabeled(pdf, "Профили ICC", _printIcc);
             _exportPrint = UiAction("Сохранить лист PDF", ExportPrint);
             pdf.Children.Add(_exportPrint);
             _pdfProgress = Note(""); UiHideEmpty(_pdfProgress); pdf.Children.Add(_pdfProgress);
@@ -465,6 +470,7 @@ namespace VanyaTools.Native
             _cutDxfSingleColor.Unchecked += (_, __) => { UpdateCutDxfColor(); SaveDraft(); };
             _cutDxfColorHex.TextChanged += (_, __) => { UpdateCutDxfColor(); SaveDraft(); };
             _printQuality.SelectionChanged += (_, __) => SaveDraft();
+            _printIcc.SelectionChanged += (_, __) => SaveDraft();
             _gap.TextChanged += (_, __) => SaveDraft();
             _nameSide.SelectionChanged += (_, __) => SaveDraft();
             _frontCase.SelectionChanged += (_, __) => SaveDraft();
@@ -607,7 +613,7 @@ namespace VanyaTools.Native
                 CalenderMode = _calenderMode, CalenderExtraMm = _calenderExtraMm,
                 PressGrouping = _pressGrouping, PressOrientation = _pressOrientation, PressWidth = _pressSheetWidthMm,
                 PressTop = _pressTopMm, PressBottom = _pressBottomMm, PressBorders = _pressBorders });
-            string pdf = json.Serialize(new { Print = printing, Folder = _printFolder.Text, Quality = _printQuality.SelectedIndex });
+            string pdf = json.Serialize(new { Print = printing, Folder = _printFolder.Text, Quality = _printQuality.SelectedIndex, RemoveIcc = _printIcc.SelectedIndex == 1 });
             string cutting = json.Serialize(new { Models = models, Players = players,
                 Width = _cutSheetWidth.Text, Gap = _cutGap.Text, Length = _cutMaxPageLength.Text,
                 Rotate = _cutAllow180.IsChecked, Tags = _cutSizeTags.IsChecked,
@@ -1349,7 +1355,7 @@ namespace VanyaTools.Native
             _steps.IsEnabled = enabled;
             _playerEditor.IsEnabled = enabled;
             _prepare.IsEnabled = _generate.IsEnabled = _generateCut.IsEnabled = _saveCut.IsEnabled = enabled;
-            _exportPrint.IsEnabled = _choosePrintFolder.IsEnabled = _printQuality.IsEnabled = enabled;
+            _exportPrint.IsEnabled = _choosePrintFolder.IsEnabled = _printQuality.IsEnabled = _printIcc.IsEnabled = enabled;
             _exportCut.IsEnabled = _chooseCutFolder.IsEnabled = enabled;
             _combineCut.IsEnabled = enabled;
             _tagSamples.IsEnabled = enabled;
@@ -1480,7 +1486,7 @@ namespace VanyaTools.Native
             {
                 _progress.Text = "Экспортирую активный лист печати в PDF…";
                 await Dispatcher.Yield(DispatcherPriority.Render);
-                SportPrintExporter.Result result = await SportPrintExporter.ExportCurrentPage(folder, dpi);
+                SportPrintExporter.Result result = await SportPrintExporter.ExportCurrentPage(folder, dpi, _printIcc.SelectedIndex == 1);
                 CompleteStep(4, "активный лист сохранён в PDF");
                 _progress.Text = "PDF готов: " + result.WidthMm.ToString("0.#") + " × " +
                     result.HeightMm.ToString("0.#") + " мм · 1:1 · " + dpi + " DPI · " +
@@ -1828,7 +1834,7 @@ namespace VanyaTools.Native
                 _neckArt == null || _modelPath == null || _rotateSleeves == null ||
                 _sheetWidth == null || _cutSheetWidth == null || _maxPageLength == null || _gap == null ||
                 _cutMaxPageLength == null || _cutGap == null || _nameSide == null || _frontCase == null ||
-                _printFolder == null || _cutFolder == null || _printQuality == null || _artworkLimit == null || _artworkCapture == null ||
+                _printFolder == null || _cutFolder == null || _printQuality == null || _printIcc == null || _artworkLimit == null || _artworkCapture == null ||
                 _keepGuides == null || _cutAllow180 == null || _cutSizeTags == null || _tagCutLetter == null ||
                 _tagWidth == null || _tagHeight == null || _tagBridge == null || _tagLetter == null ||
                 _tagFirstOffset == null || _tagSizeStep == null || _tagLabelHex == null ||
@@ -1873,6 +1879,7 @@ namespace VanyaTools.Native
                 CutDxfSingleColor = _cutDxfSingleColor.IsChecked == true,
                 CutDxfColorHex = _cutDxfColorHex.Text,
                 PrintDpi = _printQuality.SelectedIndex == 1 ? 300 : 150,
+                RemovePrintIcc = _printIcc.SelectedIndex == 1,
                 NameStyle = _legacyNameStyle,
                 NumberStyle = _legacyNumberStyle,
                 FrontNameOnRight = _nameSide.SelectedIndex == 1,
@@ -1957,6 +1964,7 @@ namespace VanyaTools.Native
                 _cutDxfSingleColor.IsChecked = draft.CutDxfSingleColor;
                 _cutDxfColorHex.Text = draft.CutDxfColorHex ?? "#000000";
                 _printQuality.SelectedIndex = draft.PrintDpi == 300 ? 1 : 0;
+                _printIcc.SelectedIndex = draft.RemovePrintIcc ? 1 : 0;
                 _legacyNameStyle = draft.NameStyle ?? LegacyStyle(draft.FontName, 72, draft.WhiteText);
                 _legacyNumberStyle = draft.NumberStyle ?? LegacyStyle(draft.FontName, 150, draft.WhiteText);
                 _whiteCaptions = draft.WhiteText;

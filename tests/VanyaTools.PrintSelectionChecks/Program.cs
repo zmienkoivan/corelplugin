@@ -108,8 +108,7 @@ internal static class Program
                 new FakePrintRange(app,new[]{ink}),2,renderPowerClips:true))
             {
                 Check(workspace.Windowless==!white && app.Output.SdkTemporary==!white,"Wrong SUB workspace for plate requirements");
-                Check(app.NativeRangeCopies==(white?2:1),"Unexpected SUB transfer count");
-                if (white) Check(app.FirstCopy.Closed && !app.FirstCopy.Dirty,"Probed SUB document leaked before technical transfer");
+                Check(app.NativeRangeCopies==1,"Plate inspection should avoid a second native transfer");
             }
         }
     }

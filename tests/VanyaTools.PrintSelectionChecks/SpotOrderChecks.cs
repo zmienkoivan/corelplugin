@@ -63,24 +63,24 @@ internal static class SpotOrderChecks
             var clip = artwork.Add(null);
             var bitmap = new ExportShape { Type = 5, Bitmap = new ExportBitmap { SizeWidth = 2000, SizeHeight = 4000 } };
             clip.PowerClip = new ExportClip { Shapes = new List<ExportShape>{ bitmap } };
-            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub, out bool fast) && fast, "Small clipped image did not qualify for LZW");
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub, out bool fast) && fast, "Small clipped image did not qualify for deferred ZIP");
             var speedSettings=PrintRasterResolution.Settings(300,true,fast).ToDictionary(x=>x.Key,x=>x.Value);
             var compactSettings=PrintRasterResolution.Settings(300,true).ToDictionary(x=>x.Key,x=>x.Value);
-            Check((int)speedSettings["BitmapCompression"]==1 && compactSettings.Where(p=>p.Key!="BitmapCompression").All(p=>p.Value.Equals(speedSettings[p.Key])), "Fast SUB changed resolution or other output options");
+            Check((int)speedSettings["BitmapCompression"]==0 && (int)compactSettings["BitmapCompression"]==3 && compactSettings.Where(p=>p.Key!="BitmapCompression").All(p=>p.Value.Equals(speedSettings[p.Key])), "Deferred compression changed resolution or other output options");
             var photo=artwork.Add(null);photo.Type=5;photo.Bitmap=new ExportBitmap{SizeWidth=5000,SizeHeight=5000};
             Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Outer photograph ignored by the bitmap budget");
             photo.Visible=false;
             bitmap.Bitmap.SizeWidth=0;
-            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Unknown bitmap dimensions allowed LZW");
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Unknown bitmap dimensions allowed deferred ZIP");
             bitmap.Bitmap=null;
             Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Missing bitmap prevented the ZIP fallback");
             bitmap.Bitmap=new ExportBitmap{SizeWidth=8000,SizeHeight=4000};
             Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && fast,"32 MP boundary excluded");
             bitmap.Bitmap.SizeWidth++;
-            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Bitmap beyond the budget allowed LZW");
+            Check(!PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast,"Bitmap beyond the budget allowed deferred ZIP");
             bitmap.Bitmap.SizeWidth=2000;
             artwork.Add("CLEAR");
-            Check(PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast && sub.Layers.Count==1, "Spot preflight changed a hidden document or enabled LZW");
+            Check(PrintSpotPlateOrder.NeedsTechnicalLayers(sub,out fast) && !fast && sub.Layers.Count==1, "Spot preflight changed a hidden document or enabled deferred ZIP");
             foreach (bool clipped in new[] { false, true })
             {
                 var page = new ExportPage(new ExportApp()); var layer = page.CreateLayer("Art"); var child = layer.Add("WHITE");

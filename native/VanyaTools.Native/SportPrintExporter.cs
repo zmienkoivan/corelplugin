@@ -18,33 +18,46 @@ namespace VanyaTools.Native
             public long Bytes;
             public int SortedCutContours;
             internal string RasterInks;
+            internal string ExpectedPlates;
+            internal bool CompressOutsideCorel;
         }
 
-        public static async Task<Result> ExportCurrentPage(string folder, int dpi)
+        public static async Task<Result> ExportCurrentPage(string folder, int dpi, bool removeIcc = false)
         {
             if (String.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
                 throw new InvalidOperationException("Выберите доступную папку для листов печати.");
             folder = System.IO.Path.GetFullPath(folder);
             string workspace = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Vanya-sport-pdf-" + Guid.NewGuid().ToString("N"));
-            Result result = null; string local = null;
+            Result result = null; string local = null, processed = null;
             try
             {
                 Directory.CreateDirectory(workspace);
                 result = Export(workspace, dpi, false, false, true); local = result.Path;
                 // All Corel state has been restored before this first await.
-                await PrintPdfText.CheckFileAsync(local);
-                string target = await Task.Run(() =>
+                if (removeIcc || result.CompressOutsideCorel || !String.IsNullOrEmpty(result.RasterInks))
+                    processed = Path.Combine(workspace, "processed.pdf");
+                using (var locked = processed == null ? File.Open(local, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                 {
-                    string ready = AvailablePath(folder, System.IO.Path.GetFileNameWithoutExtension(local));
-                    string stage = System.IO.Path.Combine(folder, ".Vanya-print-" + Guid.NewGuid().ToString("N") + ".partial");
-                    try { File.Copy(local, stage); File.Move(stage, ready); return ready; }
-                    finally { if (File.Exists(stage)) File.Delete(stage); }
-                });
-                result.Path = target; return result;
+                    await PrintJobExporter.ProcessPdf(result, processed, removeIcc ? PrintIccMode.Remove : PrintIccMode.Preserve, null);
+                    result.Bytes = new FileInfo(processed ?? local).Length;
+                    result.Path = await Task.Run(() =>
+                    {
+                        string ready = AvailablePath(folder, System.IO.Path.GetFileNameWithoutExtension(local));
+                        string stage = System.IO.Path.Combine(folder, ".Vanya-print-" + Guid.NewGuid().ToString("N") + ".partial");
+                        try { File.Copy(processed ?? local, stage); File.Move(stage, ready); return ready; }
+                        finally { if (File.Exists(stage)) File.Delete(stage); }
+                    });
+                }
+                return result;
             }
             finally
             {
-                try { if (local != null && File.Exists(local)) File.Delete(local); Directory.Delete(workspace, false); }
+                try
+                {
+                    if (processed != null) File.Delete(processed);
+                    if (local != null) File.Delete(local);
+                    Directory.Delete(workspace, false);
+                }
                 catch (Exception error) { Log.Error("Could not remove sport print validation workspace.", error); }
             }
         }
@@ -106,7 +119,7 @@ namespace VanyaTools.Native
             var rasterOptions=(subRaster??new SubPrintRasterOptions()).ForProcess(processName);
             rasterOptions.Validate();
             if(rasterOptions.Enabled)dpi=rasterOptions.Dpi;
-            bool lossless = selectionOnly || sub;
+            bool lossless = selectionOnly || sub || sportPage;
             var previous = new List<KeyValuePair<string, object>>();
             int applied = 0;
             string temporary = null;
@@ -122,7 +135,7 @@ namespace VanyaTools.Native
                     app.Optimization = true;
                     selectionWorkspace = PrintSelectionWorkspace.Create((object)app, (object)document, (object)page, (object)selection,
                         selectionMarginMm, sortCutContours,
-                        renderPowerClips: sub, renderDpi: dpi, editableCopy: !sub, subRaster:rasterOptions);
+                        renderPowerClips: true, renderDpi: dpi, subRaster:rasterOptions);
                     publisher = selectionWorkspace.Document;
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;
@@ -131,27 +144,39 @@ namespace VanyaTools.Native
                 {
                     result.WidthMm = Convert.ToDouble(page.SizeWidth);
                     result.HeightMm = Convert.ToDouble(page.SizeHeight);
-                    if (sub && (rasterOptions.Enabled || PrintPowerClipRender.HasClips((object)page) || SubPrintShadows.HasLive((object)page.Shapes)))
+                    var inspection = rasterOptions.Enabled ? null : PrintTextSnapshot.Analyze((object)page.Shapes, printablePage: true);
+                    if (rasterOptions.Enabled || inspection.NeedsPageCopy)
                     {
                         app.Optimization = true;
-                        selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi,rasterOptions);
+                        selectionWorkspace = PrintSelectionWorkspace.CreatePage((object)app, (object)document, (object)page, dpi,
+                            rasterOptions, inspection, sportPage ? (object)selection : null);
                         publisher = selectionWorkspace.Document;
                     }
                 }
                 PrintExportBounds.RequirePage(result.WidthMm, result.HeightMm, selected ? "Выделение" : "Активная страница");
-                // Windowless SUB workspaces already passed the technical ink scan.
+                // Only full documents can safely create technical layers.
                 if (selectionWorkspace != null && !selectionWorkspace.Windowless)
                 {
                     Action sort = null;
                     if (sortCutContours)
                         sort = () => result.SortedCutContours = UvCutContourOrder.Sort((object)app, selectionWorkspace.Page);
-                    int plates=PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page, sort);
+                    var inks = new HashSet<string>(StringComparer.Ordinal);
+                    var source = selectionWorkspace.Inspection;
+                    int plates = 0;
+                    if (source == null || source.Plates || source.Symbols)
+                        plates = PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page, sort, inks);
+                    else
+                        sort?.Invoke();
+                    if (source != null && !source.PlateNames.IsSubsetOf(inks))
+                        throw new InvalidOperationException("При переносе потеряна плашка WHITE или CLEAR. PDF не отправлен.");
+                    if (result.SortedCutContours > 0) inks.Add("CUT");
+                    result.ExpectedPlates = String.Join(",", inks);
                     result.RasterInks=selectionWorkspace.RasterInks;
                     if(selectionWorkspace.RasterPlateCount>0 && plates!=selectionWorkspace.RasterPlateCount)
                         throw new InvalidOperationException("Corel не перенёс все плашки в печатную копию.");
                 }
-                bool useLzw = sub && selectionWorkspace?.UseLzw == true;
-                var values = Settings(dpi, false, lossless, useLzw);
+                result.CompressOutsideCorel = lossless && selectionWorkspace?.CompressOutsideCorel == true;
+                var values = Settings(dpi, false, lossless, result.CompressOutsideCorel);
 
                 // Acquire settings only after Unit=mm and SetSize. A fresh CDR
                 // initially has default paper dimensions, often A4.
@@ -181,7 +206,7 @@ namespace VanyaTools.Native
                 Log.Info("Print PDF export: selection=" + selected + ", lossless=" + lossless + ", page=" + page.Index + ", " +
                     result.WidthMm.ToString("0.###", CultureInfo.InvariantCulture) + "x" +
                     result.HeightMm.ToString("0.###", CultureInfo.InvariantCulture) + " mm, " + dpi + " DPI, compression=" +
-                    (useLzw ? "LZW" : lossless ? "ZIP" : "JPEG") + ".");
+                    (result.CompressOutsideCorel ? "ZIP worker" : lossless ? "ZIP" : "JPEG") + ".");
                 var publishTime = Stopwatch.StartNew();
                 publisher.PublishToPDF(temporary);
                 Log.Info("Print PDF native publication: elapsed_ms=" + publishTime.ElapsedMilliseconds);
@@ -235,7 +260,7 @@ namespace VanyaTools.Native
             }
         }
 
-        private static IList<KeyValuePair<string, object>> Settings(int dpi, bool selected, bool lossless, bool useLzw)
+        private static IList<KeyValuePair<string, object>> Settings(int dpi, bool selected, bool lossless, bool compressOutsideCorel)
         {
             // Values verified against CdrPDFVBALib in CorelDRAW 2026.
             // PDF 1.7 preserves transparency; only bitmap resolution is capped.
@@ -260,7 +285,7 @@ namespace VanyaTools.Native
                 Pair("Linearize", false), Pair("EncryptType", 0),
                 Pair("PrintPermissions", 2) // pdfPrintPermissionHighResolution
             };
-            settings.InsertRange(3,PrintRasterResolution.Settings(dpi,lossless,useLzw));
+            settings.InsertRange(3,PrintRasterResolution.Settings(dpi,lossless,compressOutsideCorel));
             return settings;
         }
 

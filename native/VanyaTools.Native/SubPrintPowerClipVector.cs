@@ -105,9 +105,12 @@ namespace VanyaTools.Native
             }
         }
 
-        internal static bool IsEligible(object outer)
+        internal static bool IsEligible(object outer) => IsEligible(outer, out _);
+
+        internal static bool IsEligible(object outer, out bool hasOutline)
         {
-            try { return Eligible(outer,new HashSet<int>(),0); }
+            hasOutline = false;
+            try { return Eligible(outer,new HashSet<int>(),0,ref hasOutline); }
             catch(COMException) { return false; } // Unsupported native metadata keeps the established renderer.
         }
 
@@ -141,7 +144,7 @@ namespace VanyaTools.Native
             }
         }
 
-        private static bool Eligible(object value,HashSet<int> seen,int depth)
+        private static bool Eligible(object value,HashSet<int> seen,int depth,ref bool hasOutline)
         {
             Guard(depth,seen.Count);dynamic shape=value;int id=Id(value);
             if(!seen.Add(id))return true;
@@ -159,14 +162,15 @@ namespace VanyaTools.Native
                 if(outline!=0 && outline!=1)return false;
                 if(outline!=0)
                 {
+                    hasOutline = true;
                     double width=Convert.ToDouble(shape.Outline.Width);
                     if(!PrintExportBounds.Finite(width) || width<=0 || Convert.ToBoolean(shape.Outline.Color.IsSpot))return false;
                 }
                 foreach(object child in Items((object)((dynamic)clip).Shapes))
-                    if(!Eligible(child,seen,depth+1))return false;
+                    if(!Eligible(child,seen,depth+1,ref hasOutline))return false;
             }
             if(type==7)foreach(object child in Items((object)shape.Shapes))
-                if(!Eligible(child,seen,depth+1))return false;
+                if(!Eligible(child,seen,depth+1,ref hasOutline))return false;
             return true;
         }
 

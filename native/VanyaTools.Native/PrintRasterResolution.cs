@@ -5,15 +5,14 @@ namespace VanyaTools.Native
 {
     internal static class PrintRasterResolution
     {
-        // LZW and ZIP are lossless. Corel writes LZW faster on the clipped
-        // artwork used for SUB, but it can cost much more on a photo sheet.
-        // Count placed pixels without decoding images or traversing a second time.
+        // Bound uncompressed scratch files. The worker compresses image data
+        // losslessly after Corel has returned control to the user.
         internal sealed class SubBitmapBudget
         {
             private const long MaxPixels = 32000000;
             private long pixels;
             private bool clippedImage;
-            internal bool UseLzw => clippedImage && pixels <= MaxPixels;
+            internal bool CanDeferCompression => clippedImage && pixels <= MaxPixels;
 
             internal void Include(object shape, bool clipped)
             {
@@ -35,12 +34,12 @@ namespace VanyaTools.Native
             }
         }
 
-        internal static IList<KeyValuePair<string,object>> Settings(int dpi,bool lossless,bool useLzw=false)
+        internal static IList<KeyValuePair<string,object>> Settings(int dpi,bool lossless,bool deferCompression=false)
         {
             if(dpi!=150 && dpi!=300 && dpi!=600)throw new ArgumentException("Выберите качество экспорта 150, 300 или 600 DPI.");
             // Compression never changes the chosen resolution.
             return new List<KeyValuePair<string,object>>{
-                Pair("BitmapCompression",lossless ? (useLzw ? 1 : 3) : 2),Pair("JPEGQualityFactor",95),
+                Pair("BitmapCompression",lossless ? (deferCompression ? 0 : 3) : 2),Pair("JPEGQualityFactor",95),
                 Pair("DownsampleColor",true),Pair("ColorResolution",dpi),
                 Pair("DownsampleGray",true),Pair("GrayResolution",dpi),
                 Pair("DownsampleMono",true),Pair("MonoResolution",1200)

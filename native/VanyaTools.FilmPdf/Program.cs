@@ -30,15 +30,26 @@ namespace VanyaTools.FilmPdf
                         PdfTextCurvesGuard.Check(checkedDocument);
                     return 0;
                 }
-                bool clipRaster = args.Length == 8 && args[6] == "--clip-raster";
-                string[] inks = clipRaster ? args[7].Split(',') : null;
-                bool printJob = args.Length == 6 || clipRaster;
+                bool zipImages = false;
+                string[] inks = null, plates = null;
+                for (int i = 6; i < args.Length; i++)
+                {
+                    if (args[i] == "--clip-raster" && i + 1 < args.Length && inks == null) inks = args[++i].Split(',');
+                    else if (args[i] == "--plates" && i + 1 < args.Length && plates == null) plates = args[++i].Split(',');
+                    else if (args[i] == "--zip-images" && !zipImages) zipImages = true;
+                    else throw new ArgumentException("Unrecognized print PDF option.");
+                }
+                bool printJob = args.Length >= 6;
                 if (args.Length != 4 && !printJob) throw new ArgumentException("Expected input PDF, output PDF, width and height in mm, optionally ICC mode and profile.");
                 string mode = printJob ? args[4] : "remove";
-                bool copyBytes = mode == "preserve" && !clipRaster;
-                if (mode != "remove" && mode != "assign" && mode != "preserve") throw new ArgumentException("Unsupported ICC mode.");
+                bool verifyOnly = mode == "verify";
+                if (verifyOnly && (args[1] != "-" || inks != null || zipImages))
+                    throw new ArgumentException("Verification cannot change the PDF.");
+                bool copyBytes = verifyOnly || (mode == "preserve" && inks == null && !zipImages);
+                if (!verifyOnly && mode != "remove" && mode != "assign" && mode != "preserve") throw new ArgumentException("Unsupported ICC mode.");
                 IccProfileFile selected = mode == "assign" ? IccProfileFile.Read(args[5]) : null;
-                string input = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
+                string input = Path.GetFullPath(args[0]), output = verifyOnly ? null : Path.GetFullPath(args[1]);
+                byte[] retainedMask = null;
                 if (String.Equals(input, output, StringComparison.OrdinalIgnoreCase) || File.Exists(output))
                     throw new IOException("The output must be a new file distinct from the input.");
                 double width = Double.Parse(args[2], CultureInfo.InvariantCulture) * 72 / 25.4;
@@ -52,10 +63,12 @@ namespace VanyaTools.FilmPdf
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Expected one film page.");
                     CheckSize(document.Pages[0], width, height);
-                    PdfTextCurvesGuard.Check(document, requirePaint: true);
+                    PdfTextCurvesGuard.Check(document, requirePaint: true, expectedPlates: plates);
                     Console.WriteLine("Print PDF helper: phase=input validation, elapsed_ms=" + timing.ElapsedMilliseconds);
+                    if (verifyOnly) return 0;
                     timing.Restart();
-                    if (clipRaster) PdfRasterClip.Apply(document.Pages[0], inks);
+                    if (inks != null) retainedMask = PdfRasterClip.Apply(document.Pages[0], inks);
+                    if (zipImages) CompressImages(document);
                     if (!copyBytes)
                     {
                         if (selected != null) ProfileAttachment.Apply(document, selected);
@@ -66,6 +79,7 @@ namespace VanyaTools.FilmPdf
                         }
                         document.Version = 17;
                         document.Options.CompressContentStreams = printJob;
+                        if (printJob) PreservePageBoxes(document.Pages[0]);
                     }
                     // Claim a new local output only after input validation. An
                     // ordinary ICC-preserving job is copied byte for byte.
@@ -90,8 +104,8 @@ namespace VanyaTools.FilmPdf
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Film page count changed.");
                     CheckSize(document.Pages[0], width, height);
-                    PdfTextCurvesGuard.Check(document, requirePaint: true);
-                    if (clipRaster) PdfRasterClip.Verify(document.Pages[0], inks);
+                    PdfTextCurvesGuard.Check(document, requirePaint: true, expectedPlates: plates);
+                    if (inks != null) PdfRasterClip.Verify(document.Pages[0], inks, retainedMask);
                     if (selected != null) ProfileAttachment.Check(document, selected);
                     else if (mode != "preserve")
                     {
@@ -110,6 +124,40 @@ namespace VanyaTools.FilmPdf
             {
                 if (!completed && ownedOutput != null)
                     try { File.Delete(ownedOutput); } catch { }
+            }
+        }
+
+        // Corel writes unfiltered samples only to the private workspace. Keep
+        // Decode, colors, ICC, SMask and every drawing operator intact.
+        private static void CompressImages(PdfDocument document)
+        {
+            long before = 0, after = 0;
+            int count = 0;
+            foreach (PdfObject item in document.Internals.GetAllObjects())
+            {
+                if (!(item is PdfDictionary image) || image.Stream == null ||
+                    image.Elements.GetName("/Subtype") != "/Image" || image.Elements.ContainsKey("/Filter") ||
+                    image.Elements.ContainsKey("/DecodeParms")) continue;
+                before += image.Stream.Value.Length;
+                image.Stream.Zip();
+                after += image.Stream.Value.Length;
+                count++;
+            }
+            Console.WriteLine($"Print PDF helper: ZIP images={count}, bytes={before}->{after}.");
+        }
+
+        // Reading MediaBox/CropBox through PDFsharp replaces the numeric
+        // array with a rectangle serialized to just three decimals. Retain
+        // Corel's original precision, including fractional offsets.
+        private static void PreservePageBoxes(PdfPage page)
+        {
+            foreach (var key in new[] { "/MediaBox", "/CropBox" })
+            {
+                if (!(page.Elements[key] is PdfRectangle box)) continue;
+                var coordinates = new PdfArray(page.Owner);
+                foreach (double value in new[] { box.X1, box.Y1, box.X2, box.Y2 })
+                    coordinates.Elements.Add(new PdfReal(value));
+                page.Elements[key] = coordinates;
             }
         }
 

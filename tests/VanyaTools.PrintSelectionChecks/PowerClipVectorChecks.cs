@@ -31,6 +31,7 @@ internal static class PowerClipVectorChecks
         Check(grouped.Rings.Single().ParentGroup==group&&groupedFrame.ParentGroup==group,"Explicit group membership lost");
         var neutral=new VectorScene();var neutralFrame=neutral.Frame();neutralFrame.Outline.Type=0;
         Check(PrintPowerClipRender.Prepare(neutral.Page,300)==0&&neutral.Created==0&&neutral.RasterCalls==0,"Neutral clip did native/raster work");
+        Check(neutral.Page.RootReads==1,"Unoutlined clip traversed the page twice");
         var locks=new VectorScene();var lockOuter=locks.Frame();var lockInner=locks.Frame();locks.Attach(lockInner,lockOuter);locks.Group(lockOuter);
         var lockGeometry=locks.ExistingShapes().ToDictionary(s=>s.StaticID,s=>s.Geometry.ToArray());
         PrintPowerClipRender.LockContents(locks.Page);
@@ -52,11 +53,12 @@ internal static class PowerClipVectorChecks
                 case "nested-effect":frame.PowerClip.Shapes[0].Effects.Add(new VectorEffect());break;
                 case "nested-outline-spot":var inner=scene.Frame();inner.Outline.Color.IsSpot=true;inner.Outline.Color.SpotColorName="PANTONE";scene.Attach(inner,frame);break;
                 case "group-transparency":var child=frame.PowerClip.Shapes[0];var local=scene.Group(child);scene.Attach(local,frame);local.Transparency.Type=1;break;
-                case "bitmap-blend":frame.PowerClip.Shapes[0].Type=5;frame.PowerClip.Shapes[0].Transparency.Type=1;break;
+                case "bitmap-blend":frame.PowerClip.Shapes[0].Type=5;frame.PowerClip.Shapes[0].Bitmap=new VectorBitmap();frame.PowerClip.Shapes[0].Transparency.Type=1;break;
             }
             Check(!SubPrintPowerClipVector.IsEligible(frame),"Unsafe branch accepted: "+unsafeCase);
-            Check(PrintPowerClipRender.Prepare(scene.Page,300)==1,"Unsafe outer branch did not retain legacy render: "+unsafeCase);
-            Check(scene.Created==0&&scene.Converted==0&&scene.RasterCalls==1,"Nested fallback started native edits: "+unsafeCase);
+            int composites = unsafeCase=="spot" || unsafeCase=="overprint" || unsafeCase=="nested-outline-spot" ? 0 : 1;
+            Check(PrintPowerClipRender.Prepare(scene.Page,300)==composites,"Wrong process/spot routing: "+unsafeCase);
+            Check(scene.Created==0&&scene.Converted==0&&scene.RasterCalls==composites,"Nested fallback started native edits: "+unsafeCase);
         }
         var alpha=new VectorScene();alpha.Frame().PowerClip.Shapes[0].Type=5;
         Check(PrintPowerClipRender.Prepare(alpha.Page,300)==0&&alpha.RasterCalls==0,"Pixel alpha was confused with object transparency");
@@ -111,7 +113,7 @@ internal static class PowerClipVectorChecks
 }
 public sealed class VectorEffect{public int Type=1;}
 public sealed class VectorTransparency{public int Type;}
-public sealed class VectorColor{public bool IsSpot;public string SpotColorName;}
+public sealed class VectorColor{public int Type=5;public bool IsSpot;public string SpotColorName;}
 public sealed class VectorFill{public int Type;public VectorColor UniformColor=new VectorColor();public void ApplyNoFill(){Type=0;}}
 public sealed class VectorCurve
 {
@@ -156,7 +158,7 @@ public sealed class VectorClip
     public List<VectorShape> Shapes=new List<VectorShape>();public VectorShape Implicit;public bool ContentsLocked;
 }
 public sealed class VectorImage{public double Width,Height;}
-public sealed class VectorBitmap{public VectorImage Image;public bool Transparent=true;}
+public sealed class VectorBitmap{public VectorImage Image;public bool Transparent=true;public int Mode=4;}
 public sealed class VectorLayer
 {
     public VectorScene Scene;public bool Visible=true,Printable=true;

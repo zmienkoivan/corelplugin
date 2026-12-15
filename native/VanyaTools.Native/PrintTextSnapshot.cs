@@ -13,20 +13,45 @@ namespace VanyaTools.Native
     internal sealed class PrintTextSnapshot : IDisposable
     {
         private readonly object _app, _document;
-        private readonly HashSet<int> _originalIds = new HashSet<int>();
+        private readonly HashSet<int> _originalIds;
         private readonly List<object> _owned = new List<object>();
         private bool _dirty, _group, _disposed;
         internal object Range { get; private set; }
         internal bool CleanupFailed { get; private set; }
         private const int SymbolShape = 23;
 
-        private PrintTextSnapshot(object app, object document, object range)
-        { _app = app; _document = document; Range = range; }
+        private PrintTextSnapshot(object app, object document, object range, HashSet<int> ids = null)
+        { _app = app; _document = document; Range = range; _originalIds = ids ?? new HashSet<int>(); }
 
-        internal static PrintTextSnapshot Prepare(object app, object document, object range)
+        // Inspect the same range once, before duplicating text or transferring
+        // it to Corel. In particular a technical layer must never be created
+        // inside a windowless SDK document.
+        internal sealed class Features
         {
-            var result = new PrintTextSnapshot(app, document, range);
-            try { result.Prepare(); return result; }
+            internal readonly HashSet<int> Ids = new HashSet<int>();
+            internal readonly PrintRasterResolution.SubBitmapBudget Bitmaps = new PrintRasterResolution.SubBitmapBudget();
+            internal readonly HashSet<string> PlateNames = new HashSet<string>(StringComparer.Ordinal);
+            internal bool Text, Shadows, Clips, Symbols;
+            internal bool Plates => PlateNames.Count != 0;
+            internal bool NeedsPageCopy => Shadows || Clips || Plates || Symbols;
+        }
+
+        internal static Features Analyze(object range, bool printablePage = false)
+        {
+            var result = new Features();
+            foreach (dynamic root in Items(range))
+            {
+                if (printablePage && (!Convert.ToBoolean(root.Visible) || !Convert.ToBoolean(root.Layer.Visible) ||
+                    !Convert.ToBoolean(root.Layer.Printable))) continue;
+                Inspect((object)root, result.Ids, 0, ref result.Text, result);
+            }
+            return result;
+        }
+
+        internal static PrintTextSnapshot Prepare(object app, object document, object range, Features features = null)
+        {
+            var result = new PrintTextSnapshot(app, document, range, features?.Ids);
+            try { result.Prepare(features); return result; }
             catch { result.Dispose(); throw; }
         }
 
@@ -43,10 +68,11 @@ namespace VanyaTools.Native
             return (object)ready;
         }
 
-        private void Prepare()
+        private void Prepare(Features features)
         {
-            bool needed = false;
-            foreach (object root in Items(Range)) Inspect(root, _originalIds, 0, ref needed);
+            bool needed = features?.Text == true;
+            if (features == null)
+                foreach (object root in Items(Range)) Inspect(root, _originalIds, 0, ref needed);
             if (!needed) return; // Bitmap/curve-only jobs keep the old fast path.
             dynamic document = _document;
             _dirty = Convert.ToBoolean(document.Dirty);
@@ -105,17 +131,43 @@ namespace VanyaTools.Native
             return new[] { value };
         }
 
-        private static void Inspect(object value, HashSet<int> seen, int depth, ref bool needed)
+        private static void Inspect(object value, HashSet<int> seen, int depth, ref bool needed,
+            Features features = null, bool clipped = false, bool visible = true)
         {
             Guard(depth, seen.Count);
             if (!seen.Add(Id(value))) return;
             dynamic shape = value; int type = Convert.ToInt32(shape.Type);
             if (type == CorelConstants.CdrTextShape || type == SymbolShape) needed = true;
+            if (features != null)
+            {
+                visible = visible && Convert.ToBoolean(shape.Visible);
+                features.Symbols |= type == SymbolShape;
+                if (visible && type != 16)
+                {
+                    if (!features.Shadows)
+                        foreach (dynamic effect in Items((object)shape.Effects))
+                            if (Convert.ToInt32(effect.Type) == 5) { features.Shadows = true; break; }
+                    if (features.PlateNames.Count < 2 && ((type >= 1 && type <= 4) || type == CorelConstants.CdrTextShape) &&
+                        Convert.ToInt32(shape.Fill.Type) == 1)
+                    {
+                        dynamic color = shape.Fill.UniformColor;
+                        if (Convert.ToBoolean(color.IsSpot))
+                        {
+                            string ink = Convert.ToString(color.SpotColorName);
+                            if (ink == "WHITE" || ink == "CLEAR") features.PlateNames.Add(ink);
+                        }
+                    }
+                    if (type == CorelConstants.CdrBitmapShape) features.Bitmaps.Include(value, clipped);
+                }
+            }
             if (type == CorelConstants.CdrGroupShape)
-                foreach (object child in Items((object)shape.Shapes)) Inspect(child, seen, depth + 1, ref needed);
+                foreach (object child in Items((object)shape.Shapes)) Inspect(child, seen, depth + 1, ref needed, features, clipped, visible);
             object clip = PowerClip(value);
             if (clip != null)
-                foreach (object child in Items((object)((dynamic)clip).Shapes)) Inspect(child, seen, depth + 1, ref needed);
+            {
+                if (features != null && visible) features.Clips = true;
+                foreach (object child in Items((object)((dynamic)clip).Shapes)) Inspect(child, seen, depth + 1, ref needed, features, true, visible);
+            }
         }
         private static object PowerClip(object value)
         {

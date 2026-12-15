@@ -22,6 +22,7 @@ namespace VanyaTools.Native
         private readonly StackPanel _quickPanel;
         private readonly List<KeyValuePair<int, Button>> _jobs = new List<KeyValuePair<int, Button>>();
         private readonly TextBlock[] _folders = new TextBlock[5];
+        private readonly ComboBox[] _icc = new ComboBox[5];
         private readonly TextBlock _result;
         private readonly ComboBox _quality;
         private readonly List<SubRasterControls> _subRasterControls = new List<SubRasterControls>();
@@ -53,13 +54,14 @@ namespace VanyaTools.Native
                 if (!_refreshing) Safe(() => _settings.SetQuality(_quality.SelectedIndex == 1 ? 150 : 300));
             };
             _panel.Children.Add(_quality);
+            _panel.Children.Add(CreateIccControls());
             _panel.Children.Add(CreateSubRasterControls());
             _panel.Children.Add(CreatePendingControls());
             AddJob(0, "Экспортировать PDF для печати", null);
             DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
-                "Работает с любыми документами CorelDRAW. Текст выводится кривыми. SUB автоматически подготавливает тени, сохраняя векторные объекты. " +
-                "Сведение в растр объединяет рисунок и тени. С отдельными WHITE/CLEAR фон вырезается при непрозрачности 50%. Плашки и CUT остаются векторными.");
+                "Текст выводится кривыми. Тени и PowerClip подготавливаются автоматически. " +
+                "Сведение объединяет рисунок и тени в один растр. Отдельные WHITE, CLEAR и CUT остаются векторными. " + PrintIccOptions.Help);
             _quickPanel = DockerLayout.ToolGroup("Очередь печати", "Отправка файлов в очередь печати. " +
                 "DTF/UV — выделение, SUB — выделение или активный лист. Папки очередей задаются в настройках.");
             var quick = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 5 };
@@ -139,7 +141,9 @@ namespace VanyaTools.Native
                 " мм · " + (result.Bytes / 1048576.0).ToString("0.##") + " МБ\n" + result.Path;
             if (result.SortedCutContours > 0) text += "\nCUT: " + result.SortedCutContours + " контуров · сверху вниз змейкой.";
             if (!String.IsNullOrEmpty(result.Warning)) text += "\n" + result.Warning;
-            _result.Text = text; _status("PDF отправлен в папку: " + result.Path, !String.IsNullOrEmpty(result.Warning));
+            _result.Text = text;
+            _status(String.IsNullOrWhiteSpace(result.Warning) ? "PDF отправлен в папку: " + result.Path :
+                "PDF отправлен. " + result.Warning, !String.IsNullOrWhiteSpace(result.Warning));
         }
 
         private async void RetryDelivery()
@@ -159,6 +163,29 @@ namespace VanyaTools.Native
         private static TextBlock Title(string text) => new TextBlock { Text = text, FontSize = 14,
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 5) };
 
+        private FrameworkElement CreateIccControls()
+        {
+            var panel = new StackPanel();
+            var queues = new StackPanel();
+            string[] labels = { "ICC · PDF / SUB", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int index = i;
+                var mode = _icc[i] = new ComboBox { FontSize = 11, MinHeight = 27,
+                    ToolTip = new TextBlock { Text = PrintIccOptions.Help, MaxWidth = 350, TextWrapping = TextWrapping.Wrap } };
+                AutomationProperties.SetName(mode, "Профили ICC · " + labels[i]);
+                mode.SelectionChanged += (_, __) =>
+                {
+                    if (_refreshing || mode.SelectedIndex < 0) return;
+                    try { _settings.SetIccMode(index, (PrintIccMode)mode.SelectedIndex); }
+                    catch (Exception error) { Refresh(); _status(error.Message, true); }
+                };
+                (i == 0 ? panel : queues).Children.Add(DockerLayout.FieldRow(labels[i], mode, 0));
+            }
+            panel.Children.Add(new Expander { Header = "Профили ICC · DTF и UV", Content = queues });
+            return panel;
+        }
+
         private FrameworkElement CreateSubRasterControls()
         {
             var controls = new SubRasterControls {
@@ -172,7 +199,10 @@ namespace VanyaTools.Native
                     MinHeight = 27, FontSize = 11 }
             };
             var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 5),
-                ToolTip = "Если при печати видны прямоугольники, сведите цвет в один растр. Выделите WHITE, CLEAR и CUT отдельными объектами вместе с рисунком. Они останутся векторными. С плашками фон отсекается по непрозрачности 50%, мягкие тени могут пропасть. Без плашек SUB даёт белый фон. Для UV нужна хотя бы одна плашка." };
+                ToolTip = new TextBlock { MaxWidth = 360, TextWrapping = TextWrapping.Wrap, Text =
+                    "Сведение объединяет цвет и тени в один RGB- или CMYK-растр. Для смешанных профилей оставьте сведение выключенным. " +
+                    "Выделите WHITE, CLEAR и CUT отдельными объектами вместе с рисунком. Они останутся векторными. " +
+                    "С плашками у чётких краёв фон отсекается по порогу 50%. Участки плавной прозрачности сохраняются. Без плашек SUB даёт белый фон. Для UV нужна хотя бы одна плашка." } };
             panel.Children.Add(controls.Enabled);
             panel.Children.Add(controls.Uv);
             var row = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 2 };
@@ -251,6 +281,12 @@ namespace VanyaTools.Native
             {
                 for (int i = 0; i < _folders.Length; i++)
                 {
+                    var icc = _settings.IccFor(i);
+                    var items = new List<string> { PrintIccOptions.PreserveTitle, PrintIccOptions.RemoveTitle };
+                    if (icc.Mode == PrintIccMode.Assign || !String.IsNullOrWhiteSpace(icc.ProfilePath))
+                        items.Add(new PrintIccOptions { Mode = PrintIccMode.Assign, ProfilePath = icc.ProfilePath }.Description);
+                    _icc[i].ItemsSource = items;
+                    _icc[i].SelectedIndex = (int)icc.Mode;
                     if (_folders[i] == null) continue;
                     string path = _settings.Folder(i);
                     _folders[i].Text = String.IsNullOrWhiteSpace(path) ? "Папка не выбрана" : path;
@@ -275,8 +311,8 @@ namespace VanyaTools.Native
                             "PDF 1:1: только выделение. Выделите объекты в Corel, чтобы включить кнопку.") + "\n" +
                         (String.IsNullOrWhiteSpace(path) ? "Папка не выбрана. Откройте настройки печати." : path) + "\n" +
                         _settings.IccFor(job.Key).Description + ((job.Key == 0 && raster.Enabled) || (job.Key >= 3 && raster.UvEnabled) ?
-                            "\nОбщий растр " + (raster.Cmyk ? "CMYK" : "RGB") + " · " + raster.Dpi + " DPI · с WHITE/CLEAR фон отсекается по непрозрачности 50%." :
-                            job.Key == 0 ? "\nТени подготавливаются автоматически. Векторные объекты сохраняются." : "") +
+                            "\nОбщий растр " + (raster.Cmyk ? "CMYK" : "RGB") + " · " + raster.Dpi + " DPI. Все цвета рисунка переводятся в одну модель." :
+                            "\nТени и PowerClip подготавливаются автоматически.") +
                         (job.Key == 4 ? "\nКонтуры CUT: ряды сверху вниз, направление чередуется." : ""),
                         MaxWidth = 380, TextWrapping = TextWrapping.Wrap };
                 }

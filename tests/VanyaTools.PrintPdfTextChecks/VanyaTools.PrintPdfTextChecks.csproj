@@ -9,6 +9,7 @@
     <Compile Include="../../native/VanyaTools.Native/IccProfileFile.cs" Link="IccProfileFile.cs" />
     <Compile Include="../../native/VanyaTools.FilmPdf/PdfTextCurvesGuard.cs" Link="PdfTextCurvesGuard.cs" />
     <Compile Include="../../native/VanyaTools.FilmPdf/PdfPrintContentGuard.cs" Link="PdfPrintContentGuard.cs" />
+    <Compile Include="../../native/VanyaTools.FilmPdf/PdfPlateGuard.cs" Link="PdfPlateGuard.cs" />
     <Compile Include="../../native/VanyaTools.FilmPdf/PdfRasterClip.cs" Link="PdfRasterClip.cs" />
     <Compile Include="../../native/VanyaTools.FilmPdf/ProfileAttachment.cs" Link="ProfileAttachment.cs" />
     <Compile Include="../../native/VanyaTools.FilmPdf/Program.cs" Link="FilmPdfProgram.cs" />

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Advanced;
@@ -32,7 +33,7 @@ namespace VanyaTools.FilmPdf
                     Value(a.Elements[1]) is PdfName ink)missing.Remove(ink.Value.TrimStart('/'));
             if(missing.Count!=0)throw Error("В PDF отсутствуют плашечные каналы " + string.Join(", ",missing) + ".");
         }
-        internal static void Apply(PdfPage page,string[] expected)
+        internal static byte[] Apply(PdfPage page,string[] expected)
         {
             RequireSpots(page,expected);
             var images=Images(page);
@@ -60,6 +61,13 @@ namespace VanyaTools.FilmPdf
                 throw Error("Неизвестный порядок прозрачности маски.");
             byte[] alpha=mask.Stream.UnfilteredValue;
             if(alpha.Length!=width*height)throw Error("Неполная маска цветного растра.");
+            // Transparent gradients and shadows are not cutout edges. Keep
+            // their original 8-bit coverage instead of silently binarizing it.
+            if (HasSoftArea(alpha, width, height))
+            {
+                Console.WriteLine("Print PDF helper: soft transparency retained.");
+                using (var hash = SHA256.Create()) return hash.ComputeHash(alpha);
+            }
             var encoding=Encoding.GetEncoding(28591);
             string content=encoding.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue);
             string draw=key+" Do";
@@ -82,6 +90,31 @@ namespace VanyaTools.FilmPdf
             stream.CreateStream(data);
             stream.Stream.Zip();
             Console.WriteLine("Print PDF helper: color clip "+width+"x"+height+", vector spots preserved.");
+            return null;
+        }
+
+        // A 5x5 interior separates real coverage from narrow antialiasing and
+        // low-level noise along an opaque sticker. Also preserve faint art
+        // with no opaque core, even if it is only a single pixel wide.
+        internal static bool HasSoftArea(byte[] alpha, int width, int height)
+        {
+            bool visible = false, opaque = false;
+            var runs = new byte[width];
+            for (int y = 0, i = 0; y < height; y++)
+            {
+                int columns = 0;
+                for (int x = 0; x < width; x++, i++)
+                {
+                    int a = alpha[i];
+                    visible |= a != 0;
+                    opaque |= a >= 248;
+                    if (a < 8 || a >= 248) runs[x] = 0;
+                    else if (runs[x] < 5) runs[x]++;
+                    columns = runs[x] == 5 ? columns + 1 : 0;
+                    if (columns >= 5) return true;
+                }
+            }
+            return visible && !opaque;
         }
 
         // Join identical spans vertically. Emit all rectangles as one path so
@@ -120,10 +153,21 @@ namespace VanyaTools.FilmPdf
             return sb.Append("W n\n").Append(width).Append(" 0 0 ").Append(height).Append(" 0 0 cm\n").ToString();
         }
 
-        internal static void Verify(PdfPage page,string[] expected)
+        internal static void Verify(PdfPage page,string[] expected,byte[] retainedMask)
         {
             RequireSpots(page,expected);
             var images=Images(page);
+            if (retainedMask != null)
+            {
+                var art = images.Elements.Keys.Select(k => Value(images.Elements[k]) as PdfDictionary)
+                    .SingleOrDefault(i => i != null && i.Elements.ContainsKey("/SMask"));
+                if (art?.Stream == null || !(Value(art.Elements["/SMask"]) is PdfDictionary mask) || mask.Stream == null)
+                    throw Error("После записи потеряна маска полупрозрачности.");
+                using (var hash = SHA256.Create())
+                    if (!retainedMask.SequenceEqual(hash.ComputeHash(mask.Stream.UnfilteredValue)))
+                        throw Error("После записи изменилась маска полупрозрачности.");
+                return;
+            }
             if(images.Elements.Count!=1 || !(Value(images.Elements[images.Elements.Keys.First()]) is PdfDictionary item) ||
                 item.Elements.ContainsKey("/SMask") || item.Stream==null)
                 throw Error("После записи не удалось подтвердить отделение фона.");

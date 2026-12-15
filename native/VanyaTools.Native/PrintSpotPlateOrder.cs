@@ -23,11 +23,11 @@ namespace VanyaTools.Native
         // A windowless SUB copy can edit curves on existing layers, but must
         // never create layers. Inspect it before placement, while the original
         // range is still available for an editable transfer if plates are found.
-        internal static bool NeedsTechnicalLayers(object page, out bool useLzw)
+        internal static bool NeedsTechnicalLayers(object page, out bool deferCompression)
         {
             var budget = new PrintRasterResolution.SubBitmapBudget();
             var plates = Scan(page, budget);
-            useLzw = plates.Count == 0 && budget.UseLzw;
+            deferCompression = plates.Count == 0 && budget.CanDeferCompression;
             return plates.Count != 0;
         }
 
@@ -71,7 +71,8 @@ namespace VanyaTools.Native
             Math.Abs(second.Width-first.Width)<=PrintExportBounds.TransferToleranceMm &&
             Math.Abs(second.Height-first.Height)<=PrintExportBounds.TransferToleranceMm;
 
-        internal static int Prepare(object application, object exportPage, Action sortCutContours = null)
+        internal static int Prepare(object application, object exportPage, Action sortCutContours = null,
+            ISet<string> expectedInks = null)
         {
             var plates = Scan(exportPage, null);
             foreach(Plate plate in plates)SeparateOutline(plate);
@@ -85,6 +86,7 @@ namespace VanyaTools.Native
                 timing.Restart();
                 var selected = plates.Where(p => p.Ink == ink).ToArray();
                 if (selected.Length == 0) continue;
+                expectedInks?.Add(ink);
                 Log.Info("Print spot layer creation started: ink=" + ink + ".");
                 dynamic target = ((dynamic)exportPage).CreateLayer("Vanya · " + ink + " · печать");
                 target.Visible = true; target.Printable = true; target.Editable = true;

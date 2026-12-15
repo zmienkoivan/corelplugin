@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace VanyaTools.Native
 {
-    // Only call on the owned SUB export document. Corel's PDF engine can lose
+    // Only call on the owned export document. Corel's PDF engine can lose
     // a PowerClip perimeter's inner contour even after Outline.ConvertToObject.
     // Prepare ordinary perimeters as independent native curves. Complex clips
     // keep the established renderer, including their effects and pixel alpha.
@@ -35,16 +35,30 @@ namespace VanyaTools.Native
             }
         }
 
+        // A process bitmap cannot carry a spot channel, an overprinting
+        // vector, or distinct RGB and CMYK source spaces.
+        private sealed class ClipInks
+        {
+            internal bool Rgb, Cmyk, Native;
+            internal bool NeedsNative => Native || (Rgb && Cmyk);
+        }
+
         internal static int Prepare(object page, int dpi)
         {
-            if (dpi != 150 && dpi != 300) throw Failure("Некорректное разрешение SUB");
+            if (dpi != 150 && dpi != 300) throw Failure("Некорректное разрешение печати");
             var watch = Stopwatch.StartNew();
             var clips = Candidates(page);
             // Validate every clip before changing any geometry. Named technical
             // inks must not silently become process pixels during compositing.
-            foreach (object clip in clips) CheckInks(clip, new HashSet<int>(), 0);
-            var vector=new List<bool>();
-            foreach(object clip in clips)vector.Add(SubPrintPowerClipVector.IsEligible(clip));
+            var vector = new bool[clips.Count];
+            var outlined = new bool[clips.Count];
+            var inks = new ClipInks[clips.Count];
+            for (int i = 0; i < clips.Count; i++)
+            {
+                vector[i] = SubPrintPowerClipVector.IsEligible(clips[i], out outlined[i]);
+                if (!vector[i]) inks[i] = new ClipInks();
+                CheckInks(clips[i], new HashSet<int>(), 0, inks[i]);
+            }
             int rendered=0,native=0,outlines=0;
             HashSet<int> pageIds=null;
             for(int index=0;index<clips.Count;index++)
@@ -52,20 +66,25 @@ namespace VanyaTools.Native
                 object clip=clips[index];
                 if(vector[index])
                 {
+                    // No perimeter anywhere in the branch. Avoid building a
+                    // rollback snapshot of the entire subtree for a no-op.
+                    if (!outlined[index]) { native++; continue; }
                     int prepared;
                     if(pageIds==null)pageIds=SubPrintPowerClipVector.PageIds(page);
                     if(SubPrintPowerClipVector.TryPrepare(page,clip,pageIds,out prepared))
                     {outlines+=prepared;native++;continue;}
+                    inks[index] = new ClipInks();
+                    CheckInks(clip, new HashSet<int>(), 0, inks[index]);
                 }
+                if (inks[index].NeedsNative) { native++; continue; }
                 double[] before = Bounds(clip);
                 double pixelWidth = Math.Ceiling(before[2] * dpi / 25.4);
                 double pixelHeight = Math.Ceiling(before[3] * dpi / 25.4);
                 if (pixelWidth * pixelHeight > MaxPixels)
                     throw Failure("PowerClip слишком большой для подготовки одним растром. Разделите его или выберите 150 DPI");
                 RasterCaptureMemory.EnsureAvailable(checked((long)pixelWidth * (long)pixelHeight));
-                // RGB + the document's profile retains RGB artwork without a
-                // needless CMYK gamut conversion. PDF/ICC handling follows later.
-                dynamic raster = ((dynamic)clip).ConvertToBitmapEx(4, false, true, dpi, 1, true, false, 95);
+                int model = inks[index].Cmyk ? 5 : 4;
+                dynamic raster = ((dynamic)clip).ConvertToBitmapEx(model, false, true, dpi, 1, true, false, 95);
                 if (raster == null || Convert.ToInt32(raster.Type) != CorelConstants.CdrBitmapShape)
                     throw Failure("Corel не подготовил изображение PowerClip");
                 dynamic image = raster.Bitmap.Image;
@@ -83,7 +102,7 @@ namespace VanyaTools.Native
                 pageIds=null; // ConvertToBitmapEx may replace an entire subtree.
                 rendered++;
             }
-            Log.Info("SUB PowerClip render: clips=" + rendered + ", native_vector=" + native + ", detached_outlines=" + outlines + ", dpi=" + dpi +
+            Log.Info("Print PowerClip render: clips=" + rendered + ", native_vector=" + native + ", detached_outlines=" + outlines + ", dpi=" + dpi +
                 ", elapsed_ms=" + watch.ElapsedMilliseconds + "; owned copy only; clipboard=false.");
             return rendered;
         }
@@ -113,31 +132,57 @@ namespace VanyaTools.Native
                 foreach (object child in Items((object)shape.Shapes)) Collect(child, result, seen, depth + 1);
         }
 
-        private static void CheckInks(object value, HashSet<int> seen, int depth)
+        private static void CheckInks(object value, HashSet<int> seen, int depth, ClipInks inks)
         {
             Guard(depth, seen.Count);
             if (!seen.Add(Id(value))) return;
             dynamic shape = value;
             if (!Convert.ToBoolean(shape.Visible)) return;
-            if (Convert.ToInt32(shape.Fill.Type) == 1) CheckColor((object)shape.Fill.UniformColor);
-            if (Convert.ToInt32(shape.Outline.Type) != 0) CheckColor((object)shape.Outline.Color);
-            if (Convert.ToInt32(shape.Type) == CorelConstants.CdrGroupShape)
-                foreach (object child in Items((object)shape.Shapes)) CheckInks(child, seen, depth + 1);
+            int type = Convert.ToInt32(shape.Type);
+            int fill = Convert.ToInt32(shape.Fill.Type);
+            if (fill == 1) CheckColor((object)shape.Fill.UniformColor, inks);
+            if (inks != null && (fill != 0 || type == CorelConstants.CdrBitmapShape))
+                inks.Native |= Convert.ToBoolean(shape.OverprintFill);
+            if (inks != null && type == CorelConstants.CdrBitmapShape)
+            {
+                int model = Convert.ToInt32(shape.Bitmap.Mode);
+                inks.Rgb |= model == 4;
+                inks.Cmyk |= model == 5;
+                if (model != 4 && model != 5) inks.Native = true;
+            }
+            if (Convert.ToInt32(shape.Outline.Type) != 0)
+            {
+                CheckColor((object)shape.Outline.Color, inks);
+                if (inks != null) inks.Native |= Convert.ToBoolean(shape.OverprintOutline);
+            }
+            if (type == CorelConstants.CdrGroupShape)
+                foreach (object child in Items((object)shape.Shapes)) CheckInks(child, seen, depth + 1, inks);
             object clip = Clip(value);
             if (clip != null)
-                foreach (object child in Items((object)((dynamic)clip).Shapes)) CheckInks(child, seen, depth + 1);
+                foreach (object child in Items((object)((dynamic)clip).Shapes)) CheckInks(child, seen, depth + 1, inks);
         }
 
-        private static void CheckColor(object value)
+        private static void CheckColor(object value, ClipInks inks)
         {
             dynamic color = value;
-            if (!Convert.ToBoolean(color.IsSpot)) return;
+            if (!Convert.ToBoolean(color.IsSpot))
+            {
+                if (inks != null)
+                {
+                    int type = Convert.ToInt32(color.Type);
+                    inks.Cmyk |= type == 2;
+                    inks.Rgb |= type == 5;
+                    if (type != 2 && type != 5) inks.Native = true;
+                }
+                return;
+            }
+            if (inks != null) inks.Native = true;
             string ink = Convert.ToString(color.SpotColorName);
             if (String.Equals(ink, "WHITE", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(ink, "CLEAR", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(ink, "CUT", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(ink, "CutContour", StringComparison.OrdinalIgnoreCase))
-                throw Failure("Техническая плашка " + ink + " находится внутри PowerClip. Отделите её от цветного рисунка перед SUB");
+                throw Failure("Техническая плашка " + ink + " находится внутри PowerClip. Отделите её от цветного рисунка перед печатью");
         }
 
         private static double[] Bounds(object value)

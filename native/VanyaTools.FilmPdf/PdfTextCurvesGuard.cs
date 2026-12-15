@@ -17,7 +17,7 @@ namespace VanyaTools.FilmPdf
     {
         private readonly HashSet<PdfObject> _visited = new HashSet<PdfObject>();
         private int _operators;
-        internal static void Check(PdfDocument document, bool requirePaint = false)
+        internal static void Check(PdfDocument document, bool requirePaint = false, string[] expectedPlates = null)
         {
             var guard = new PdfTextCurvesGuard();
             foreach (PdfPage page in document.Pages)
@@ -29,6 +29,7 @@ namespace VanyaTools.FilmPdf
                 guard.Walk(page.Resources, 0, false);
                 guard.Walk(page.Elements["/Annots"], 0, false);
                 if (requirePaint) PdfPrintContentGuard.Check(page, content);
+                if (expectedPlates != null) PdfPlateGuard.Check(page, content, expectedPlates);
             }
         }
 

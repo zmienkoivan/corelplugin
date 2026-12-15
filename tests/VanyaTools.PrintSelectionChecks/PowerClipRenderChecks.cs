@@ -22,6 +22,15 @@ internal static class PowerClipRenderChecks
             Check(outer.Raster.Anchor==5&&outer.Raster.Resizes==1,"Bitmap not anchored to original bottom-left");
             Check(RasterCaptureMemory.LastPixels==(long)Math.Ceiling(88.03*dpi/25.4)*(long)Math.Ceiling(68.07*dpi/25.4),"Wrong memory preflight dimensions");
         }
+        var cyan = new RenderShape { Type = 5, Bitmap = new RenderBitmap { Mode = 5 } };
+        var pure = Clip(cyan);
+        Check(PrintPowerClipRender.Prepare(Page(pure),300)==1 && pure.Mode==5, "CMYK-only composite converted to RGB");
+        var red = new RenderShape { Fill = new RenderFill { Type = 1 } };
+        var mixed = Clip(cyan,red);
+        Check(PrintPowerClipRender.Prepare(Page(mixed),300)==0 && mixed.Calls==0, "Mixed process models were flattened");
+        red.OverprintFill = true;
+        var overprint = Clip(red);
+        Check(PrintPowerClipRender.Prepare(Page(overprint),300)==0 && overprint.Calls==0, "Overprint baked into process ink");
         var plain=new RenderShape();var hidden=Clip();hidden.Visible=false;
         var notPrinted=Clip();var page2=Page(plain,hidden);
         page2.Layers.Add(new RenderLayer{Printable=false,Shapes=new List<RenderShape>{notPrinted}});
@@ -59,16 +68,16 @@ public sealed class RenderPage
 }
 public sealed class RenderLayer{public bool Visible=true,Printable=true;public List<RenderShape> Shapes;}
 public sealed class RenderClip{public List<RenderShape> Shapes;public bool ContentsLocked;}
-public sealed class RenderColor{public bool IsSpot;public string SpotColorName;}
+public sealed class RenderColor{public int Type=5;public bool IsSpot;public string SpotColorName;}
 public sealed class RenderFill{public int Type;public RenderColor UniformColor=new RenderColor();}
 public sealed class RenderOutline{public int Type;public RenderColor Color=new RenderColor();}
 public sealed class RenderImage{public double Width,Height;}
-public sealed class RenderBitmap{public RenderImage Image;}
+public sealed class RenderBitmap{public RenderImage Image;public int Mode=4;}
 public sealed class RenderEffect{public int Type=1;}
 public sealed class RenderShape
 {
     private static int next;public int StaticID=++next,Type=3,Calls,Mode,Dpi,AA,Anchor,Resizes;
-    public bool Visible=true,Transparent,Dithered,Profile,Overprint;public string Failure;public RenderLayer Layer;
+    public bool Visible=true,Transparent,Dithered,Profile,Overprint,OverprintFill,OverprintOutline;public string Failure;public RenderLayer Layer;
     public double Left=-19.17,Bottom=12.34,Width=88.03,Height=68.07;
     public RenderClip PowerClip;public List<RenderShape> Shapes=new List<RenderShape>();
     public RenderFill Fill=new RenderFill();public RenderOutline Outline=new RenderOutline();

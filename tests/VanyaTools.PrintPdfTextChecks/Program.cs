@@ -103,7 +103,7 @@ internal static class Checks
         foreach (string mode in new[] { "preserve", "remove", "assign" })
         {
             string output = Path.Combine(root, "spots-" + mode + ".pdf");
-            Check(Helper(input, output, "100", "50", mode, profile) == 0, "Spot PDF rejected by " + mode);
+            Check(Helper(input, output, "100", "50", mode, profile, "--plates", "WHITE,CLEAR") == 0, "Spot PDF rejected by " + mode);
             using (var document = PdfReader.Open(output, PdfDocumentOpenMode.Modify))
             {
                 var page = document.Pages[0];
@@ -125,6 +125,78 @@ internal static class Checks
             }
         }
     }
+    private static void MixedProfiles(string root)
+    {
+        const string image = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 ";
+        const string resources = "/XObject << /Red 6 0 R /Dark 7 0 R /Panel 12 0 R >> " +
+            "/ColorSpace << /DefaultRGB [/ICCBased 8 0 R] /DefaultCMYK [/ICCBased 9 0 R] " +
+            "/W [/Separation /WHITE [/ICCBased 9 0 R] 10 0 R] >> " +
+            "/ExtGState << /Ink << /op true >> /Knock << /OP true /op false >> >>";
+        const string white = "/W cs 0.8 scn 10 10 20 20 re f";
+        const string paint = "q /Red Do /Dark Do /Panel Do Q /Ink gs q /Knock gs Q " + white + "\n";
+        string Make(string name, string content) => Pdf(root, name, content, resources, "",
+            Stream("abcdefghijkl", image + "/ColorSpace [/ICCBased 8 0 R] /SMask 11 0 R"),
+            Stream("0123456789ABCDEF", image + "/ColorSpace [/ICCBased 9 0 R]"),
+            Stream("rgb-source", "/N 3"), Stream("cmyk-source", "/N 4"),
+            "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>",
+            Stream("mask", image + "/ColorSpace /DeviceGray"),
+            Form("/G cs 0.5 scn 0 0 10 10 re f\n", "/ColorSpace << /G [/ICCBased 13 0 R] >>"),
+            Stream("gray-source", "/N 1"));
+        string input = Make("collage", paint);
+        byte[] before = File.ReadAllBytes(input);
+        Check(Helper(input, "-", "100", "50", "verify", "-", "--plates", "WHITE") == 0 &&
+            before.SequenceEqual(File.ReadAllBytes(input)), "Verify rejected or changed a valid plate");
+        Check(Helper(input, "-", "100", "50", "verify", "-", "--plates", "WHITE,CLEAR") != 0, "Absent plate accepted");
+        string Cut(string op) => Pdf(root, "cut", "/K CS 1 SCN 1 1 2 2 re " + op + "\n",
+            "/ColorSpace << /K [/Separation /CutContour /DeviceCMYK 6 0 R] >>", "",
+            "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>");
+        Check(Helper(Cut("s"), "-", "100", "50", "verify", "-", "--plates", "CUT") == 0, "CUT stroke rejected");
+        Check(Helper(Cut("f"), "-", "100", "50", "verify", "-", "--plates", "CUT") != 0, "Missing CUT stroke accepted");
+        foreach (var bad in new[] { Paint, "/Knock gs " + white, "/Ink gs " + white.Replace("0.8", "0"), "q /Ink gs Q " + white })
+            Check(Helper(Make("unused", bad), "-", "100", "50", "verify", "-", "--plates", "WHITE") != 0,
+                "Unused, knocked-out or zero-tint WHITE accepted");
+        foreach (bool remove in new[] { false, true })
+        {
+            string path = Path.Combine(root, "mixed-" + remove + ".pdf");
+            Check(Helper(input, path, "100", "50", remove ? "remove" : "preserve", "-", "--zip-images", "--plates", "WHITE") == 0,
+                "Mixed print failed");
+            using (var doc = PdfReader.Open(path, PdfDocumentOpenMode.Modify))
+            {
+                var page = doc.Pages[0];
+                var images = (PdfDictionary)Value(page.Resources.Elements["/XObject"]);
+                var rgb = (PdfDictionary)Value(images.Elements["/Red"]);
+                var cmyk = (PdfDictionary)Value(images.Elements["/Dark"]);
+                var form = (PdfDictionary)Value(images.Elements["/Panel"]);
+                var nested = (PdfDictionary)Value(((PdfDictionary)Value(form.Elements["/Resources"])).Elements["/ColorSpace"]);
+                var spaces = (PdfDictionary)Value(page.Resources.Elements["/ColorSpace"]);
+                void Space(PdfItem item, string model)
+                {
+                    if (remove) Check((Value(item) as PdfName)?.Value == "/Device" + model, "Missing device space " + model);
+                    else
+                    {
+                        var cs = (PdfArray)Value(item);
+                        var profile = (PdfDictionary)Value(cs.Elements[1]);
+                        Check(cs.Elements.GetName(0) == "/ICCBased" && Encoding.ASCII.GetString(profile.Stream.UnfilteredValue) ==
+                            model.ToLowerInvariant() + "-source", "Profile replaced for " + model);
+                    }
+                }
+                Space(rgb.Elements["/ColorSpace"], "RGB");
+                Space(cmyk.Elements["/ColorSpace"], "CMYK");
+                Space(nested.Elements["/G"], "Gray");
+                Space(((PdfArray)Value(spaces.Elements["/W"])).Elements[2], "CMYK");
+                Check(spaces.Elements.ContainsKey("/DefaultRGB") == !remove && spaces.Elements.ContainsKey("/DefaultCMYK") == !remove,
+                    "Incorrect default ICC handling");
+                Check(rgb.Elements.GetName("/Filter") == "/FlateDecode" &&
+                    Encoding.ASCII.GetString(rgb.Stream.UnfilteredValue) == "abcdefghijkl" &&
+                    Encoding.ASCII.GetString(cmyk.Stream.UnfilteredValue) == "0123456789ABCDEF" &&
+                    Encoding.ASCII.GetString(((PdfDictionary)Value(rgb.Elements["/SMask"])).Stream.UnfilteredValue) == "mask",
+                    "Compression changed pixels or alpha");
+                Check(Encoding.ASCII.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue).Trim() == paint.Trim(),
+                    "ICC handling changed graphics operators");
+            }
+        }
+    }
+
     private static void RasterSpotOutput(string root, string profile)
     {
         const string image = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 ";
@@ -162,6 +234,20 @@ internal static class Checks
         string missing = Path.Combine(root, "missing-clear.pdf");
         Check(Helper(input, missing, "100", "50", "preserve", "-", "--clip-raster", "WHITE,CLEAR") != 0 &&
             !File.Exists(missing), "Missing CLEAR was ignored");
+        Check(PdfRasterClip.HasSoftArea(Enumerable.Repeat((byte)64, 30).Concat(new byte[] { 255, 0, 0, 0, 0 }).ToArray(), 5, 7),
+            "Lost a soft shadow next to an opaque object");
+        for (int i = 0; i < 4; i++) bytes[index+i] = (byte)(56+i);
+        File.WriteAllBytes(input, bytes);
+        string soft = Path.Combine(root, "soft.pdf");
+        Check(Helper(input, soft, "100", "50", "remove", "-", "--clip-raster", "WHITE", "--plates", "WHITE") == 0,
+            "Fully translucent image failed");
+        using (var doc = PdfReader.Open(soft, PdfDocumentOpenMode.Modify))
+        {
+            var images = (PdfDictionary)Value(doc.Pages[0].Resources.Elements["/XObject"]);
+            var rgb = (PdfDictionary)Value(images.Elements["/Im10"]);
+            Check(((PdfDictionary)Value(rgb.Elements["/SMask"])).Stream.UnfilteredValue.SequenceEqual(new byte[] {56,57,58,59}),
+                "Tint or gradient clipped");
+        }
         Array.Clear(bytes, index, 4);
         File.WriteAllBytes(input, bytes);
         string empty = Path.Combine(root, "empty-clip.pdf");
@@ -197,6 +283,7 @@ internal static class Checks
             string profile = Icc(root);
             SpotOutput(root, profile);
             RasterSpotOutput(root, profile);
+            MixedProfiles(root);
             foreach (string mode in new[] { "preserve", "remove", "assign", "film" })
             {
                 string output = Path.Combine(root, mode + "-ready.pdf");

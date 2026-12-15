@@ -22,7 +22,8 @@ namespace VanyaTools.Native
         internal double PageHeightMm { get; private set; }
         internal string Warning { get; private set; }
         internal bool Windowless { get; private set; }
-        internal bool UseLzw { get; private set; }
+        internal bool CompressOutsideCorel { get; private set; }
+        internal PrintTextSnapshot.Features Inspection { get; private set; }
         internal int RasterPlateCount => _rasterSnapshot?.PlateCount ?? 0;
         internal string RasterInks => _rasterSnapshot?.Inks;
         internal bool SourceCleanupFailed => _textSnapshot?.CleanupFailed == true || _rasterSnapshot?.CleanupFailed == true;
@@ -33,7 +34,7 @@ namespace VanyaTools.Native
         internal static PrintSelectionWorkspace Create(object application, object source, object page, object selection,
             double safetyMarginMm = 0, bool sortCutContours = false, bool renderPowerClips = false, int renderDpi = 300,
             PrintExportBounds pageFrame = null, object restoreSelection = null, bool editableCopy = false,
-            SubPrintRasterOptions subRaster = null)
+            SubPrintRasterOptions subRaster = null, PrintTextSnapshot.Features inspection = null)
         {
             var phase = Stopwatch.StartNew();
             Log.Info("Print selection preparation started.");
@@ -46,7 +47,10 @@ namespace VanyaTools.Native
             try
             {
                 bool flatten = subRaster?.Enabled == true;
-                bool shadows = !flatten && renderPowerClips && SubPrintShadows.HasLive((object)snapshot);
+                var features = inspection ?? (!flatten && renderPowerClips ? PrintTextSnapshot.Analyze((object)snapshot) : null);
+                workspace.Inspection = features;
+                bool shadows = features?.Shadows == true;
+                bool clips = features?.Clips == true || features?.Symbols == true;
                 object printRange;
                 if(flatten || shadows)
                 {
@@ -55,7 +59,7 @@ namespace VanyaTools.Native
                 }
                 else
                 {
-                    workspace._textSnapshot = PrintTextSnapshot.Prepare(application, source, (object)snapshot);
+                    workspace._textSnapshot = PrintTextSnapshot.Prepare(application, source, (object)snapshot, features);
                     printRange = workspace._textSnapshot.Range;
                 }
                 // Curve ink bounds can legitimately be tighter than a text
@@ -70,14 +74,14 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                bool temporary = !editableCopy && !sortCutContours && workspace.RasterPlateCount == 0;
+                bool temporary = !editableCopy && !sortCutContours && workspace.RasterPlateCount == 0 && features?.Plates != true;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
-                if (temporary && renderPowerClips)
+                // Symbols can expand to plates not discoverable on the original
+                // instance. Only this case needs a second inspection.
+                if (temporary && features?.Symbols == true)
                 {
-                    // SUB only creates ordinary curves on the existing layer.
-                    // Scan here once. A new spot layer requires a normal document.
-                    if (PrintSpotPlateOrder.NeedsTechnicalLayers(native.Page, out bool useLzw))
+                    if (PrintSpotPlateOrder.NeedsTechnicalLayers(native.Page, out _))
                     {
                         dynamic hidden = native.Document;
                         hidden.Dirty = false;
@@ -87,8 +91,9 @@ namespace VanyaTools.Native
                         native = PrintNativeCopy.Create(source, printRange, temporary);
                         workspace._document = native.Document;
                     }
-                    workspace.UseLzw = useLzw && !flatten;
                 }
+                workspace.CompressOutsideCorel = features != null && !shadows && !features.Symbols &&
+                    !features.Plates && features.Bitmaps.CanDeferCompression;
                 workspace.Windowless = temporary;
                 dynamic targetPage = native.Page, copied = native.Shapes;
                 workspace.Page = native.Page;
@@ -100,7 +105,7 @@ namespace VanyaTools.Native
                 workspace.PageWidthMm = sheet.Width; workspace.PageHeightMm = sheet.Height;
                 Log.Info("Print selection native range copy: clipboard=false, temporary=" + temporary + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                 phase.Restart();
-                if(renderPowerClips)PrintPowerClipRender.LockContents((object)targetPage);
+                if(clips)PrintPowerClipRender.LockContents((object)targetPage);
                 targetPage.SetSize(workspace.PageWidthMm, workspace.PageHeightMm);
                 // Resizing a Corel page can move its origin and its objects.
                 // The pre-SetSize pasted bounds are no longer safe to use for placement.
@@ -131,14 +136,15 @@ namespace VanyaTools.Native
                     PrintExportBounds.Position(placed.Left, placed.Bottom, placed.Width, placed.Height) + "; page " +
                     PrintExportBounds.Position(pageLeft, pageBottom, workspace.PageWidthMm, workspace.PageHeightMm) +
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
-                if (renderPowerClips && !flatten && PrintPowerClipRender.Prepare((object)targetPage, renderDpi) != 0)
-                    workspace.UseLzw = false; // The newly rendered clip may be much larger than its inputs.
+                if (clips && PrintPowerClipRender.Prepare((object)targetPage, renderDpi) != 0)
+                    workspace.CompressOutsideCorel = false; // The composite may be much larger than its inputs.
                 return workspace;
             }
             catch { workspace.Dispose(); throw; }
         }
 
-        internal static PrintSelectionWorkspace CreatePage(object application, object source, object page, int dpi, SubPrintRasterOptions subRaster = null)
+        internal static PrintSelectionWorkspace CreatePage(object application, object source, object page, int dpi,
+            SubPrintRasterOptions subRaster = null, PrintTextSnapshot.Features inspection = null, object restoreSelection = null)
         {
             dynamic app = application, originalPage = page;
             dynamic range = app.CreateShapeRange();
@@ -150,7 +156,8 @@ namespace VanyaTools.Native
             var frame = new PrintExportBounds { Left = Convert.ToDouble(originalPage.LeftX), Bottom = Convert.ToDouble(originalPage.BottomY),
                 Width = Convert.ToDouble(originalPage.SizeWidth), Height = Convert.ToDouble(originalPage.SizeHeight) };
             return Create(application, source, page, (object)range, renderPowerClips: true, renderDpi: dpi,
-                pageFrame: frame, restoreSelection: (object)app.CreateShapeRange(), subRaster:subRaster);
+                pageFrame: frame, restoreSelection: restoreSelection ?? (object)app.CreateShapeRange(), subRaster:subRaster,
+                inspection: inspection);
         }
 
         private static PrintExportBounds ReadBounds(object range)

@@ -68,15 +68,19 @@ namespace VanyaTools.Native
                         });
                     }
                     Next("PDF validation and ICC");
-                    // Preserve also validates page size and actual painting content;
-                    // it copies bytes directly unless replacing a raster mask.
-                    await ProcessPdf(result.Path, ready, result.WidthMm, result.HeightMm, options.Mode, profile, result.RasterInks);
-                    Next("local ready copy");
-                    // Copy the validated PDF directly to its durable outbox. Its
-                    // destination name remains the original descriptive name.
-                    string manifest = await Task.Run(() => PrintDeliveryOutbox.Create(PrintDeliveryOutbox.Root, job,
-                        ready, Path.GetFileName(result.Path), folder, result.WidthMm, result.HeightMm,
-                        result.SortedCutContours, result.Warning));
+                    bool verifyOnly = options.Mode == PrintIccMode.Preserve && !result.CompressOutsideCorel &&
+                        String.IsNullOrEmpty(result.RasterInks);
+                    string manifest;
+                    // Keep the original file locked from validation through the
+                    // durable copy. No intermediate ready.pdf on unchanged jobs.
+                    using (var locked = verifyOnly ? File.Open(result.Path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                    {
+                        await ProcessPdf(result, verifyOnly ? null : ready, options.Mode, profile);
+                        Next("local ready copy");
+                        manifest = await Task.Run(() => PrintDeliveryOutbox.Create(PrintDeliveryOutbox.Root, job,
+                            verifyOnly ? result.Path : ready, Path.GetFileName(result.Path), folder, result.WidthMm, result.HeightMm,
+                            result.SortedCutContours, result.Warning));
+                    }
                     Next("hot folder delivery");
                     SportPrintExporter.Result sent = await DeliverPrepared(manifest, progress);
                     Next("complete");
@@ -119,16 +123,18 @@ namespace VanyaTools.Native
                 WidthMm = job.WidthMm, HeightMm = job.HeightMm, SortedCutContours = job.SortedCutContours, Warning = job.Warning };
         }
 
-        private static async Task ProcessPdf(string input, string output, double width, double height, PrintIccMode mode, string profile, string rasterInks)
+        internal static async Task ProcessPdf(SportPrintExporter.Result result, string output, PrintIccMode mode, string profile)
         {
             string tool = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "FilmPdf", "VanyaTools.FilmPdf.exe");
             if (!File.Exists(tool)) throw new InvalidOperationException("Не найден модуль ICC PDF. Установите полный пакет Vanya Tools.");
-            string[] arguments = { input, output, width.ToString("R", CultureInfo.InvariantCulture), height.ToString("R", CultureInfo.InvariantCulture),
-                mode == PrintIccMode.Assign ? "assign" : mode == PrintIccMode.Remove ? "remove" : "preserve",
+            string[] arguments = { result.Path, output ?? "-", result.WidthMm.ToString("R", CultureInfo.InvariantCulture), result.HeightMm.ToString("R", CultureInfo.InvariantCulture),
+                mode == PrintIccMode.Assign ? "assign" : mode == PrintIccMode.Remove ? "remove" : output == null ? "verify" : "preserve",
                 mode == PrintIccMode.Assign ? profile : "-" };
             var command = new StringBuilder();
             foreach (string argument in arguments) { if (command.Length > 0) command.Append(' '); command.Append(Quote(argument)); }
-            if(!String.IsNullOrEmpty(rasterInks))command.Append(" --clip-raster ").Append(Quote(rasterInks));
+            if(!String.IsNullOrEmpty(result.RasterInks)) command.Append(" --clip-raster ").Append(Quote(result.RasterInks));
+            if(!String.IsNullOrEmpty(result.ExpectedPlates)) command.Append(" --plates ").Append(Quote(result.ExpectedPlates));
+            if(result.CompressOutsideCorel) command.Append(" --zip-images");
             var start = new ProcessStartInfo(tool) { Arguments = command.ToString(), UseShellExecute = false,
                 CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardError = true, RedirectStandardOutput = true,
                 StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 };
@@ -141,8 +147,12 @@ namespace VanyaTools.Native
                 await completed.Task;
                 string detail = await error, phases = await text;
                 foreach (string line in phases.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
                     if (line.StartsWith("Print PDF helper: ", StringComparison.Ordinal)) Log.Info(line);
-                if (process.ExitCode != 0 || !File.Exists(output))
+                    if (line == "Print PDF helper: soft transparency retained.")
+                        result.Warning = (result.Warning + " Сохранена плавная прозрачность. Проверьте тени и края в RIP.").Trim();
+                }
+                if (process.ExitCode != 0 || !File.Exists(output ?? result.Path))
                     throw new InvalidOperationException(process.ExitCode == 3
                         ? "PDF не отправлен: часть текста не переведена в кривые. " + detail.Trim()
                         : process.ExitCode == 2

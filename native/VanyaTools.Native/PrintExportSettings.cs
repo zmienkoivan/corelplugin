@@ -89,6 +89,15 @@ namespace VanyaTools.Native
             var next = Snapshot(); next.PrintDpi = dpi == 150 ? 150 : 300; Commit(next);
         }
 
+        internal void SetIccMode(int index, PrintIccMode mode)
+        {
+            var next = Snapshot();
+            if (next.Icc[index].Mode == mode) return;
+            next.Icc[index].Mode = mode;
+            next.Icc[index].Validate();
+            Commit(next);
+        }
+
         internal void SetSubRaster(SubPrintRasterOptions options)
         {
             var value = options?.Copy() ?? new SubPrintRasterOptions();
@@ -137,7 +146,8 @@ namespace VanyaTools.Native
                 });
                 panel.Children.Add(DockerLayout.Trailing(field, browse));
                 PrintIccOptions saved = IccFor(i);
-                var mode = new ComboBox { ItemsSource = new[] { "Как в Corel", "Удалить ICC", "Выбранный входной ICC" },
+                var mode = new ComboBox { ItemsSource = new[] { PrintIccOptions.PreserveTitle, PrintIccOptions.RemoveTitle, "Назначить вручную…" },
+                    ToolTip = new TextBlock { Text = PrintIccOptions.Help, TextWrapping = TextWrapping.Wrap, MaxWidth = 350 },
                     SelectedIndex = Enum.IsDefined(typeof(PrintIccMode), saved.Mode) ? (int)saved.Mode : 0,
                     MinHeight = 27, FontSize = 11 };
                 modes[i] = mode;
@@ -214,8 +224,8 @@ namespace VanyaTools.Native
                 "сохранённую в 1.1.45; у четырёх цветных кнопок DTF/UV — ещё четыре отдельные папки. Все действия работают с любым открытым CDR. " +
                 "Можно указать папки приёма заданий RIP. Пустой путь отключает отправку этой кнопкой. Существующие PDF не заменяются. " +
                 "Эти настройки независимы от архива спортформы и hot folder фотовывода. " +
-                "ICC задаётся отдельно для каждой кнопки: «Как в Corel» сохраняет PDF без дополнительной обработки; «Удалить ICC» удаляет профили без пересчёта каналов; " +
-                "«Выбранный входной ICC» прикрепляет файл ICC/ICM версии 2/4 к объектам соответствующей модели RGB или CMYK. " +
+                "Режим ICC задаётся отдельно для каждой кнопки. " + PrintIccOptions.Help + " " +
+                "«Назначить вручную» прикрепляет файл ICC/ICM версии 2/4 к объектам соответствующей модели RGB или CMYK. " +
                 "Значения цветов, растры, векторы, размер и DPI не пересчитываются; другие цветовые модели сохраняют свои профили. " +
                 "Назначение другого профиля может изменить интерпретацию цветов. Выбирайте входной профиль макета; профиль принтера/материала и преобразование задаются в RIP. " +
                 "В RIP нужно разрешить использование входных профилей. Проверка ICC завершается до появления PDF в папке печати.");
