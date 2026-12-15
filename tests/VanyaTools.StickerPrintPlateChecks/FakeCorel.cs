@@ -55,7 +55,14 @@ public sealed class PlateCurve
     public void AppendCurve(PlateCurve other){foreach(var source in other.Paths){var path=new PlateSubPath{Closed=source.Closed};path.Points.AddRange(source.Points);Paths.Add(path);}}
     public PlateNodes Nodes=>new PlateNodes{Count=Paths.Sum(p=>p.Points.Count)};
     public bool Closed=>Paths.Count>0 && Paths.All(p=>p.Closed);
-    public double Area=>Geometry.GetArea();
+    public double Area
+    {
+        get
+        {
+            if(app?.Failure=="whole-area" && Paths.Count>3)throw new Exception("Requested Area on the whole sheet");
+            return Geometry.GetArea();
+        }
+    }
     public PathGeometry Geometry
     {
         get

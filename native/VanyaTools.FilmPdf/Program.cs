@@ -30,9 +30,12 @@ namespace VanyaTools.FilmPdf
                         PdfTextCurvesGuard.Check(checkedDocument);
                     return 0;
                 }
-                bool printJob = args.Length == 6;
+                bool clipRaster = args.Length == 8 && args[6] == "--clip-raster";
+                string[] inks = clipRaster ? args[7].Split(',') : null;
+                bool printJob = args.Length == 6 || clipRaster;
                 if (args.Length != 4 && !printJob) throw new ArgumentException("Expected input PDF, output PDF, width and height in mm, optionally ICC mode and profile.");
                 string mode = printJob ? args[4] : "remove";
+                bool copyBytes = mode == "preserve" && !clipRaster;
                 if (mode != "remove" && mode != "assign" && mode != "preserve") throw new ArgumentException("Unsupported ICC mode.");
                 IccProfileFile selected = mode == "assign" ? IccProfileFile.Read(args[5]) : null;
                 string input = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
@@ -44,18 +47,19 @@ namespace VanyaTools.FilmPdf
                 // Keep the validated bytes locked against modification until
                 // the preserve copy is complete. No second graph parse is
                 // necessary for an unchanged, byte-for-byte copy.
-                using (var preserved = mode == "preserve" ? new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
-                using (PdfDocument document = PdfReader.Open(input, mode == "preserve" ? PdfDocumentOpenMode.Import : PdfDocumentOpenMode.Modify))
+                using (var preserved = copyBytes ? new FileStream(input, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+                using (PdfDocument document = PdfReader.Open(input, copyBytes ? PdfDocumentOpenMode.Import : PdfDocumentOpenMode.Modify))
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Expected one film page.");
                     CheckSize(document.Pages[0], width, height);
                     PdfTextCurvesGuard.Check(document, requirePaint: true);
                     Console.WriteLine("Print PDF helper: phase=input validation, elapsed_ms=" + timing.ElapsedMilliseconds);
                     timing.Restart();
-                    if (mode != "preserve")
+                    if (clipRaster) PdfRasterClip.Apply(document.Pages[0], inks);
+                    if (!copyBytes)
                     {
                         if (selected != null) ProfileAttachment.Apply(document, selected);
-                        else
+                        else if(mode=="remove")
                         {
                             var visited = new HashSet<PdfObject>();
                             foreach (PdfObject item in document.Internals.GetAllObjects()) Rewrite(item, visited);
@@ -64,11 +68,11 @@ namespace VanyaTools.FilmPdf
                         document.Options.CompressContentStreams = printJob;
                     }
                     // Claim a new local output only after input validation. An
-                    // ICC-preserving job is copied byte for byte, never re-saved.
+                    // ordinary ICC-preserving job is copied byte for byte.
                     using (var target = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         ownedOutput = output;
-                        if (mode == "preserve")
+                        if (copyBytes)
                         {
                             preserved.CopyTo(target);
                             if (target.Length != preserved.Length) throw new IOException("PDF copy is incomplete.");
@@ -81,12 +85,13 @@ namespace VanyaTools.FilmPdf
                 // Rewritten outputs need read-back validation; preserve has
                 // already validated the exact locked bytes that were copied.
                 timing.Restart();
-                if (mode != "preserve")
+                if (!copyBytes)
                 using (PdfDocument document = PdfReader.Open(output, printJob ? PdfDocumentOpenMode.Modify : PdfDocumentOpenMode.Import))
                 {
                     if (document.PageCount != 1) throw new InvalidDataException("Film page count changed.");
                     CheckSize(document.Pages[0], width, height);
                     PdfTextCurvesGuard.Check(document, requirePaint: true);
+                    if (clipRaster) PdfRasterClip.Verify(document.Pages[0], inks);
                     if (selected != null) ProfileAttachment.Check(document, selected);
                     else if (mode != "preserve")
                     {

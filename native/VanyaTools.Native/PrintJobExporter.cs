@@ -58,7 +58,7 @@ namespace VanyaTools.Native
                     // empty transparent margin, never a scale change or a white rectangle.
                     result = SportPrintExporter.Export(workspace, dpi, true, button != 0, processName: process,
                         confirmPage: confirmPage, selectionMarginMm: PrintExportBounds.QueueSafetyMarginMm,
-                        sortCutContours: UvCutContourOrder.ForButton(button), subRaster:button==0?subRaster:null);
+                        sortCutContours: UvCutContourOrder.ForButton(button), subRaster:subRaster);
                     Next("ICC input");
                     if (options.Mode != PrintIccMode.Preserve)
                     {
@@ -69,8 +69,8 @@ namespace VanyaTools.Native
                     }
                     Next("PDF validation and ICC");
                     // Preserve also validates page size and actual painting content;
-                    // its helper route copies the original PDF byte-for-byte.
-                    await ProcessPdf(result.Path, ready, result.WidthMm, result.HeightMm, options.Mode, profile);
+                    // it copies bytes directly unless replacing a raster mask.
+                    await ProcessPdf(result.Path, ready, result.WidthMm, result.HeightMm, options.Mode, profile, result.RasterInks);
                     Next("local ready copy");
                     // Copy the validated PDF directly to its durable outbox. Its
                     // destination name remains the original descriptive name.
@@ -119,7 +119,7 @@ namespace VanyaTools.Native
                 WidthMm = job.WidthMm, HeightMm = job.HeightMm, SortedCutContours = job.SortedCutContours, Warning = job.Warning };
         }
 
-        private static async Task ProcessPdf(string input, string output, double width, double height, PrintIccMode mode, string profile)
+        private static async Task ProcessPdf(string input, string output, double width, double height, PrintIccMode mode, string profile, string rasterInks)
         {
             string tool = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "FilmPdf", "VanyaTools.FilmPdf.exe");
             if (!File.Exists(tool)) throw new InvalidOperationException("Не найден модуль ICC PDF. Установите полный пакет Vanya Tools.");
@@ -128,6 +128,7 @@ namespace VanyaTools.Native
                 mode == PrintIccMode.Assign ? profile : "-" };
             var command = new StringBuilder();
             foreach (string argument in arguments) { if (command.Length > 0) command.Append(' '); command.Append(Quote(argument)); }
+            if(!String.IsNullOrEmpty(rasterInks))command.Append(" --clip-raster ").Append(Quote(rasterInks));
             var start = new ProcessStartInfo(tool) { Arguments = command.ToString(), UseShellExecute = false,
                 CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardError = true, RedirectStandardOutput = true,
                 StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8 };

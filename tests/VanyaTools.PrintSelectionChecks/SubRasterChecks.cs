@@ -15,14 +15,49 @@ internal static class SubRasterChecks
     }
     internal static void Run()
     {
-        OptionChecks(); ModesAndShadow(); Filtering(); ShadowCompanions(); ClippedArtwork(); Crop(); Preflight(); NativeFailures();
+        OptionChecks(); ModesAndShadow(); Filtering(); ShadowCompanions(); ClippedArtwork(); Crop(); Preflight(); NativeFailures(); TechnicalArtwork();
         Console.WriteLine("SUB full raster checks passed: "+checks+". Native adapter doubles; no Corel, AppData or customer files.");
     }
     private static SubPrintRasterOptions Options(int dpi=300,bool cmyk=false)=>new SubPrintRasterOptions{Enabled=true,Cmyk=cmyk,Dpi=dpi};
+    private static void TechnicalArtwork()
+    {
+        foreach(bool cmyk in new[]{false,true})foreach(bool crop in new[]{false,true})
+        {
+            var scene=new SubRasterScene();
+            var shapes=scene.CreateShapeRange();
+            var art=scene.Add(0,0,20,10);shapes.Add(art);
+            foreach(string ink in new[]{"WHITE","CLEAR"})
+            {
+                var plane=scene.Add(0,0,20,10);plane.Outline.SetNoOutline();
+                plane.Fill.ApplyUniformFill(new SubRasterColor{IsSpot=true,SpotColorName=ink});shapes.Add(plane);
+            }
+            var plates=new List<object>();
+            var cut=scene.Add(0,0,20,10);cut.Fill.ApplyNoFill();
+            cut.Outline.Color=new SubRasterColor{IsSpot=true,SpotColorName=crop?"CutContour":"CUT"};shapes.Add(cut);
+            var cuts=new List<object>();
+            var inks=new HashSet<string>();
+            var color=(SubRasterRange)SubPrintRaster.SeparatePlates(scene,shapes,plates,cuts,inks);
+            Check(inks.SetEquals(new[]{"WHITE","CLEAR",crop?"CutContour":"CUT"}),"Wrong channels passed for PDF validation");
+            Check(color.Items.SequenceEqual(new[]{art}) && plates.SequenceEqual(shapes.Items.Skip(1).Take(2)) && cuts.Single()==cut,"Spot and color planes were mixed");
+            var print=Options(300,cmyk);
+            var frame=crop?new PrintExportBounds{Width=30,Height=20}:null;
+            SubPrintRaster.Preflight(color,print,frame);
+            SubPrintRaster.Prepare(scene,scene.Page,print,frame,color,separatePlates:true);
+            Check(scene.RenderCalls==1 && scene.Transparent && scene.Mode==(cmyk?5:4),"Missing alpha for the RIP clip");
+            Check(scene.Moved.SequenceEqual(new[]{art}) && plates.Cast<SubRasterShape>().All(p=>p.Layer==scene.Initial),"Source plate moved or rasterized");
+            Check(crop?scene.Paper.Fill.Type==0:scene.Paper==null,"Paper behind technical artwork");
+        }
+    }
     private static void OptionChecks()
     {
         var defaults=new SubPrintRasterOptions();
-        Check(!defaults.Enabled&&!defaults.Cmyk&&defaults.Dpi==300,"Unexpected new-install raster defaults");
+        Check(!defaults.Enabled&&!defaults.UvEnabled&&!defaults.Cmyk&&defaults.Dpi==300,"Unexpected new-install raster defaults");
+        foreach(bool sub in new[]{true,false})foreach(bool uv in new[]{true,false})
+        {
+            var config=new SubPrintRasterOptions{Enabled=sub,UvEnabled=uv};
+            Check(config.ForProcess("SUB").Enabled==sub && !config.ForProcess("SUB").UvEnabled &&
+                config.ForProcess("UV").Enabled==uv && !config.ForProcess("DTF").Enabled, "Raster options leaked into another queue");
+        }
         var saved=Options(600,true);var copy=saved.Copy();copy.Enabled=false;copy.Dpi=150;copy.Cmyk=false;
         Check(saved.Enabled&&saved.Cmyk&&saved.Dpi==600,"Raster option copy aliases the saved settings");
         foreach(int dpi in new[]{150,300,600}){Options(dpi).Validate();checks++;}
@@ -203,6 +238,7 @@ public sealed class SubRasterFill
 {
     public int Type;public SubRasterColor UniformColor=new SubRasterColor();
     public void ApplyUniformFill(SubRasterColor color){Type=1;UniformColor=color;}
+    public void ApplyNoFill(){Type=0;}
 }
 public sealed class SubRasterOutline
 {
@@ -239,7 +275,7 @@ public sealed class SubRasterShape
         scene.RenderCalls++;scene.Composite=this;scene.Mode=mode;scene.Dpi=dpi;scene.Transparent=transparent;scene.Dithered=dithered;scene.AntiAliasing=aa;scene.Profile=profile;scene.OverprintBlack=overprint;
         if(scene.Failure=="null")return null;
         return new SubRasterShape(scene,Left,Bottom,Width+.01,Height+.01){Type=scene.Failure=="type"?3:5,
-            Bitmap=new SubRasterBitmap{Transparent=scene.Failure=="transparent",Image=scene.Failure=="image"?null:new SubRasterImage{
+            Bitmap=new SubRasterBitmap{Transparent=scene.Failure=="transparent"?!transparent:transparent,Image=scene.Failure=="image"?null:new SubRasterImage{
                 Width=Math.Ceiling(Width*dpi/25.4)+(scene.Failure=="pixels"?5:0),Height=Math.Ceiling(Height*dpi/25.4)}}};
     }
     public void SetSize(double width,double height){ResizeCalls++;Width=width+(scene.Failure=="geometry"?.1:0);Height=height;}

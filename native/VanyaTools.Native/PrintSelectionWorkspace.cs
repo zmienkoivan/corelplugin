@@ -21,9 +21,10 @@ namespace VanyaTools.Native
         internal double PageWidthMm { get; private set; }
         internal double PageHeightMm { get; private set; }
         internal string Warning { get; private set; }
-        internal int SortedCutContours { get; private set; }
         internal bool Windowless { get; private set; }
         internal bool UseLzw { get; private set; }
+        internal int RasterPlateCount => _rasterSnapshot?.PlateCount ?? 0;
+        internal string RasterInks => _rasterSnapshot?.Inks;
         internal bool SourceCleanupFailed => _textSnapshot?.CleanupFailed == true || _rasterSnapshot?.CleanupFailed == true;
 
         private PrintSelectionWorkspace(object source, object page, object selection)
@@ -69,7 +70,7 @@ namespace VanyaTools.Native
                 // not its enclosing group or the current page. Layer creation
                 // for CUT/WHITE/CLEAR needs a full SDK document, not its limited
                 // temporary/rendering variant. Both copies are owned and closed.
-                bool temporary = !editableCopy && !sortCutContours;
+                bool temporary = !editableCopy && !sortCutContours && workspace.RasterPlateCount == 0;
                 var native = PrintNativeCopy.Create(source, printRange, temporary);
                 workspace._document = native.Document;
                 if (temporary && renderPowerClips)
@@ -132,7 +133,6 @@ namespace VanyaTools.Native
                     "; verified transparent margins, artwork scale 1:1; placement_ms=" + phase.ElapsedMilliseconds);
                 if (renderPowerClips && !flatten && PrintPowerClipRender.Prepare((object)targetPage, renderDpi) != 0)
                     workspace.UseLzw = false; // The newly rendered clip may be much larger than its inputs.
-                if (sortCutContours) workspace.SortedCutContours = UvCutContourOrder.Sort(application, (object)targetPage);
                 return workspace;
             }
             catch { workspace.Dispose(); throw; }

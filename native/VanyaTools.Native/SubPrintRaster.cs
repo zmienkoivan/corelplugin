@@ -8,19 +8,27 @@ namespace VanyaTools.Native
     internal sealed class SubPrintRasterOptions
     {
         public bool Enabled { get; set; }
+        public bool UvEnabled { get; set; }
         public bool Cmyk { get; set; }
         public int Dpi { get; set; } = 300;
-        internal SubPrintRasterOptions Copy() => new SubPrintRasterOptions { Enabled=Enabled, Cmyk=Cmyk, Dpi=Dpi };
+        internal SubPrintRasterOptions Copy() => new SubPrintRasterOptions { Enabled=Enabled, UvEnabled=UvEnabled, Cmyk=Cmyk, Dpi=Dpi };
+        internal SubPrintRasterOptions ForProcess(string process)
+        {
+            var job = Copy();
+            job.UvEnabled = UvEnabled && String.Equals(process, "UV", StringComparison.OrdinalIgnoreCase);
+            job.Enabled = job.UvEnabled || (Enabled && String.Equals(process, "SUB", StringComparison.OrdinalIgnoreCase));
+            return job;
+        }
         internal void Validate()
         {
             if (Dpi != 150 && Dpi != 300 && Dpi != 600)
-                throw new InvalidOperationException("Для растра SUB выберите 150, 300 или 600 DPI.");
+                throw new InvalidOperationException("Для растра выберите 150, 300 или 600 DPI.");
         }
     }
 
     // Only an owned duplicate range in a fully editable document may be passed.
-    // Flatten all artwork together against an explicit white paper shape:
-    // no live drop shadows or alpha masks reach the PDF/RIP.
+    // Ordinary SUB gets white paper. With technical inks keep the background
+    // transparent until the PDF helper converts it to a clipping path.
     internal static class SubPrintRaster
     {
         private const long MaxPixels = 100000000;
@@ -31,6 +39,53 @@ namespace VanyaTools.Native
                 if(Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) && Convert.ToBoolean(shape.Layer.Printable))result.Add(shape);
             return (object)result;
         }
+        // Keep separate technical shapes out of the color composite. They
+        // are passed read-only to CreateDocumentFrom alongside the bitmap.
+        // Nested inks still go through the ordinary clipping/effects guards.
+        internal static object SeparatePlates(object application, object range, List<object> plates, List<object> cuts, ISet<string> inks)
+        {
+            dynamic art=((dynamic)application).CreateShapeRange();
+            int count=0;
+            foreach(dynamic shape in Items(range))
+            {
+                int type=Convert.ToInt32(shape.Type);
+                if(type>=1 && type<=4 && Convert.ToInt32(shape.Fill.Type)==0 && Convert.ToInt32(shape.Outline.Type)!=0)
+                {
+                    dynamic color=shape.Outline.Color;
+                    if(Convert.ToBoolean(color.IsSpot))
+                    {
+                        string name=(Convert.ToString(color.SpotColorName)??"").Trim();
+                        if(String.Equals(name,"CUT",StringComparison.OrdinalIgnoreCase) || String.Equals(name,"CutContour",StringComparison.OrdinalIgnoreCase))
+                        {
+                            if(Clip((object)shape)!=null)throw Failure("Вынесите CUT из PowerClip перед сведением цвета");
+                            cuts.Add((object)shape);
+                            inks.Add(name);
+                            continue;
+                        }
+                    }
+                }
+                if(type>=1 && type<=4 && Convert.ToInt32(shape.Fill.Type)==1)
+                {
+                    dynamic color=shape.Fill.UniformColor;
+                    if(Convert.ToBoolean(color.IsSpot))
+                    {
+                        string name=Convert.ToString(color.SpotColorName);
+                        if(name=="WHITE" || name=="CLEAR")
+                        {
+                            if(Clip((object)shape)!=null)
+                                throw Failure("Вынесите "+name+" из PowerClip перед сведением цвета");
+                            plates.Add((object)shape);
+                            inks.Add(name);
+                            continue;
+                        }
+                    }
+                }
+                art.Add(shape);count++;
+            }
+            if(cuts.Count>0 && plates.Count==0)throw Failure("Для сведения с CUT выберите отдельную подложку WHITE или лак CLEAR либо отключите растр");
+            if(count==0 && plates.Count>0)throw Failure("Выделены только плашки. Добавьте цветной рисунок или отключите растр");
+            return plates.Count==0 ? range : (object)art;
+        }
         internal static void Preflight(object range,SubPrintRasterOptions options,PrintExportBounds crop)
         {
             options.Validate();PrintExportBounds measured=Measure(range);CheckSize(crop??measured,options.Dpi);
@@ -39,11 +94,12 @@ namespace VanyaTools.Native
         {
             PrintExportBounds bounds=null;var seen=new HashSet<int>();
             foreach(object shape in Items(range))Inspect(shape,seen,0,ref bounds);
-            if(bounds==null)throw Failure("Нет видимых печатных объектов для растра SUB");
+            if(bounds==null)throw Failure("Нет видимых печатных объектов для растра");
             return bounds;
         }
         internal static object Prepare(object application, object pageObject, SubPrintRasterOptions options,
-            PrintExportBounds cropFrame = null, object sourceRange = null, Action<object> layerCreated = null)
+            PrintExportBounds cropFrame = null, object sourceRange = null, Action<object> layerCreated = null,
+            bool separatePlates = false)
         {
             options.Validate(); var watch=Stopwatch.StartNew();
             dynamic app=application, page=pageObject;
@@ -51,49 +107,58 @@ namespace VanyaTools.Native
             foreach(dynamic shape in Items(sourceRange ?? (object)page.Shapes))
                 if(Convert.ToInt32(shape.Type)!=16 && Convert.ToBoolean(shape.Visible) && Convert.ToBoolean(shape.Layer.Visible) && Convert.ToBoolean(shape.Layer.Printable))
                     roots.Add((object)shape);
-            if(roots.Count==0) throw Failure("Нет видимых печатных объектов для растра SUB");
+            if(roots.Count==0) throw Failure("Нет видимых печатных объектов для растра");
             var seen=new HashSet<int>(); PrintExportBounds ink=null;
             foreach(object shape in roots) Inspect(shape,seen,0,ref ink);
             PrintExportBounds bounds=cropFrame ?? ink;
-            PrintExportBounds.RequirePage(bounds.Width,bounds.Height,"Растр SUB");
+            string process = options.UvEnabled ? "UV" : "SUB";
             double pw=Math.Ceiling(bounds.Width*options.Dpi/25.4),ph=Math.Ceiling(bounds.Height*options.Dpi/25.4);
             CheckSize(bounds,options.Dpi);
-            dynamic layer=page.CreateLayer("Vanya · SUB · растр");
+            dynamic layer=page.CreateLayer("Vanya · "+process+" · растр");
             layerCreated?.Invoke((object)layer);
             layer.Visible=true;layer.Printable=true;layer.Editable=true;
             dynamic range=app.CreateShapeRange();foreach(object root in roots)range.Add((dynamic)root);
             range.MoveToLayer(layer);
-            dynamic paper=layer.CreateRectangle2(bounds.Left,bounds.Bottom,bounds.Width,bounds.Height);
-            paper.Fill.ApplyUniformFill(app.CreateRGBColor(255,255,255));paper.Outline.SetNoOutline();paper.OrderToBack();
+            dynamic paper=null;
+            if(!separatePlates || cropFrame!=null)
+            {
+                paper=layer.CreateRectangle2(bounds.Left,bounds.Bottom,bounds.Width,bounds.Height);
+                if(separatePlates)paper.Fill.ApplyNoFill();
+                else paper.Fill.ApplyUniformFill(app.CreateRGBColor(255,255,255));
+                paper.Outline.SetNoOutline();paper.OrderToBack();
+            }
             dynamic composite;
             if(cropFrame!=null)
             {
                 // Page export crops off-page artwork before rendering, rather
                 // than allocating a huge bitmap for desktop objects.
-                dynamic art=range.Group();art.AddToPowerClip(paper,0);composite=paper;
+                dynamic art=separatePlates && roots.Count==1 ? (dynamic)roots[0] : range.Group();
+                art.AddToPowerClip(paper,0);composite=paper;
             }
+            else if(separatePlates)composite=roots.Count==1 ? (dynamic)roots[0] : range.Group();
             else { range.Add(paper);composite=range.Group(); }
-            Log.Info("SUB full raster started: mode="+(options.Cmyk?"CMYK":"RGB")+", dpi="+options.Dpi+
-                ", pixels="+(long)pw+"x"+(long)ph+", white paper, alpha=false.");
-            dynamic raster=composite.ConvertToBitmapEx(options.Cmyk?5:4,false,false,options.Dpi,1,true,false,95);
+            Log.Info(process+" full raster started: mode="+(options.Cmyk?"CMYK":"RGB")+", dpi="+options.Dpi+
+                ", pixels="+(long)pw+"x"+(long)ph+", separate plates="+separatePlates);
+            dynamic raster=composite.ConvertToBitmapEx(options.Cmyk?5:4,false,separatePlates,options.Dpi,1,true,false,95);
             if(raster==null || Convert.ToInt32(raster.Type)!=CorelConstants.CdrBitmapShape)
-                throw Failure("Corel не создал общий растр SUB");
+                throw Failure("Corel не создал общий растр");
             dynamic image=raster.Bitmap.Image;
             if(image==null || Math.Abs(Convert.ToDouble(image.Width)-pw)>2 || Math.Abs(Convert.ToDouble(image.Height)-ph)>2)
-                throw Failure("Corel изменил разрешение общего растра SUB");
-            if(Convert.ToBoolean(raster.Bitmap.Transparent)) throw Failure("Corel оставил прозрачность в растре SUB");
+                throw Failure("Corel изменил разрешение общего растра");
+            if(Convert.ToBoolean(raster.Bitmap.Transparent)!=separatePlates)
+                throw Failure("Corel изменил прозрачность растра");
             raster.SetSize(bounds.Width,bounds.Height);raster.SetPositionEx(CorelConstants.CdrBottomLeft,bounds.Left,bounds.Bottom);
             var after=Bounds((object)raster);
             if(Math.Abs(after.Left-bounds.Left)>.02 || Math.Abs(after.Bottom-bounds.Bottom)>.02 ||
                 Math.Abs(after.Width-bounds.Width)>.02 || Math.Abs(after.Height-bounds.Height)>.02)
-                throw Failure("При растеризации изменились размер или положение SUB");
-            Log.Info("SUB full raster complete: elapsed_ms="+watch.ElapsedMilliseconds+", artwork 1:1, opaque, owned copy only.");
+                throw Failure("При растеризации изменились размер или положение рисунка");
+            Log.Info(process+" full raster complete: elapsed_ms="+watch.ElapsedMilliseconds+", artwork 1:1, separate plates="+separatePlates);
             return (object)raster;
         }
 
         private static void Inspect(object value,HashSet<int> seen,int depth,ref PrintExportBounds bounds)
         {
-            if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка SUB");
+            if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка");
             dynamic shape=value;if(!seen.Add(Convert.ToInt32(shape.StaticID)) || !Convert.ToBoolean(shape.Visible))return;
             Union(ref bounds,Bounds(value));
             int type=Convert.ToInt32(shape.Type);
@@ -114,7 +179,7 @@ namespace VanyaTools.Native
         }
         private static void CheckClippedInks(object value,HashSet<int> seen,int depth)
         {
-            if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка SUB");
+            if(depth>128 || seen.Count>=100000)throw Failure("Слишком сложная вложенность рисунка");
             dynamic shape=value;if(!seen.Add(Convert.ToInt32(shape.StaticID)) || !Convert.ToBoolean(shape.Visible))return;
             if(Convert.ToInt32(shape.Type)==16)return; // generated shadow companion, control inspected separately
             if(Convert.ToInt32(shape.Fill.Type)==1)CheckInk((object)shape.Fill.UniformColor);
@@ -130,19 +195,19 @@ namespace VanyaTools.Native
             string ink=(Convert.ToString(color.SpotColorName)??"").Trim();
             foreach(string technical in new[]{"WHITE","CLEAR","CUT","CutContour"})
                 if(String.Equals(ink,technical,StringComparison.OrdinalIgnoreCase))
-                    throw Failure("Плашка "+ink+" требует отдельного печатного канала. Отключите общий растр SUB");
+                    throw Failure("Выделите "+ink+" отдельным объектом вместе с рисунком или отключите сведение в растр");
         }
         private static PrintExportBounds Bounds(object shape)
         {
             double x,y,w,h;((dynamic)shape).GetBoundingBox(out x,out y,out w,out h,true);
-            if(!PrintExportBounds.Finite(x+y+w+h) || w<0 || h<0)throw Failure("Некорректные границы рисунка SUB");
+            if(!PrintExportBounds.Finite(x+y+w+h) || w<0 || h<0)throw Failure("Некорректные границы рисунка");
             return new PrintExportBounds{Left=x,Bottom=y,Width=w,Height=h};
         }
         private static void CheckSize(PrintExportBounds bounds,int dpi)
         {
-            PrintExportBounds.RequirePage(bounds.Width,bounds.Height,"Растр SUB");
+            PrintExportBounds.RequirePage(bounds.Width,bounds.Height,"Растр");
             double pw=Math.Ceiling(bounds.Width*dpi/25.4),ph=Math.Ceiling(bounds.Height*dpi/25.4);
-            if(pw*ph>MaxPixels)throw Failure("Растр SUB превышает 100 Мп. Уменьшите DPI или разделите задание");
+            if(pw*ph>MaxPixels)throw Failure("Растр превышает 100 Мп. Уменьшите DPI или разделите задание");
             RasterCaptureMemory.EnsureAvailable(checked((long)pw*(long)ph));
         }
         private static void Union(ref PrintExportBounds total,PrintExportBounds value)

@@ -125,6 +125,48 @@ internal static class Checks
             }
         }
     }
+    private static void RasterSpotOutput(string root, string profile)
+    {
+        const string image = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 ";
+        const string resources = "/ColorSpace << /W [/Separation /WHITE /DeviceRGB 6 0 R] >> /ExtGState << /Ink << /op true /OPM 1 >> >> /XObject << /Im10 7 0 R /Im11 8 0 R >>";
+        const string spot = "/Ink gs /W cs 0.8 scn 10 10 5 5 re f";
+        const string samples = "abcdefghijkl";
+        string input = Pdf(root, "spot-raster", "q\n10 0 0 10 0 0 cm\n/Im10 Do\nQ\n" + spot + "\n", resources, "",
+            "<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 1 0] /N 1 >>",
+            Stream(samples, image + "/ColorSpace /DeviceRGB /SMask 8 0 R"),
+            Stream("MASK", image + "/ColorSpace /DeviceGray"));
+        byte[] bytes = File.ReadAllBytes(input);
+        int index = Encoding.ASCII.GetString(bytes).IndexOf("MASK", StringComparison.Ordinal);
+        Array.Copy(new byte[]{255, 0, 127, 128}, 0, bytes, index, 4);
+        File.WriteAllBytes(input, bytes);
+        foreach (string mode in new[] { "preserve", "remove", "assign" })
+        {
+            string path = Path.Combine(root, "clip-" + mode + ".pdf");
+            Check(Helper(input, path, "100", "50", mode, profile, "--clip-raster", "WHITE") == 0, "Raster clipping failed in " + mode);
+            using (var doc = PdfReader.Open(path, PdfDocumentOpenMode.Modify))
+            {
+                var page = doc.Pages[0];
+                var images = (PdfDictionary)Value(page.Resources.Elements["/XObject"]);
+                var rgb = (PdfDictionary)Value(images.Elements["/Im10"]);
+                Check(images.Elements.Count == 1 && !rgb.Elements.ContainsKey("/SMask") &&
+                    Encoding.ASCII.GetString(rgb.Stream.UnfilteredValue) == samples, "Color samples changed or soft mask left behind");
+                string content = Encoding.ASCII.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue);
+                Check(content.Contains("0 1 1 1 re\n1 0 1 1 re\nW n\n2 0 0 2 0 0 cm\n/Im10 Do\nQ") &&
+                    content.Contains(spot), "Mask orientation, threshold, spot tint or graphics state changed");
+                var states = (PdfDictionary)Value(page.Resources.Elements["/ExtGState"]);
+                var state = (PdfDictionary)Value(states.Elements["/Ink"]);
+                Check(state.Elements.GetBoolean("/op") && state.Elements.GetInteger("/OPM") == 1, "Overprint lost");
+            }
+        }
+        Check(PdfRasterClip.Clip(new byte[]{128,255,255,128}, 2, 2).Contains("0 0 2 2 re\nW n"), "Identical spans not merged");
+        string missing = Path.Combine(root, "missing-clear.pdf");
+        Check(Helper(input, missing, "100", "50", "preserve", "-", "--clip-raster", "WHITE,CLEAR") != 0 &&
+            !File.Exists(missing), "Missing CLEAR was ignored");
+        Array.Clear(bytes, index, 4);
+        File.WriteAllBytes(input, bytes);
+        string empty = Path.Combine(root, "empty-clip.pdf");
+        Check(Helper(input, empty, "100", "50", "preserve", "-", "--clip-raster", "WHITE") != 0 && !File.Exists(empty), "Empty color mask accepted");
+    }
     private static int Main()
     {
         string root = Path.Combine(Path.GetTempPath(), "Vanya-PdfTextChecks-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
@@ -154,6 +196,7 @@ internal static class Checks
                 Stream("TjX", "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8")), "RGB image with text-like sample bytes");
             string profile = Icc(root);
             SpotOutput(root, profile);
+            RasterSpotOutput(root, profile);
             foreach (string mode in new[] { "preserve", "remove", "assign", "film" })
             {
                 string output = Path.Combine(root, mode + "-ready.pdf");

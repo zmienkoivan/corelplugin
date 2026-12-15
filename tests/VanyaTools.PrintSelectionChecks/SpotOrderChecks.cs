@@ -34,6 +34,26 @@ internal static class SpotOrderChecks
                 Check(PrintSpotPlateOrder.Prepare(app, page) == 2 && page.PaintOrder().Last() != art && layer.Shapes.SequenceEqual(new[] { art }), "Multiple plates or single-ink export lost objects");
                 Check(first.Fill.UniformColor.Tint == 25 && last.Fill.UniformColor.Tint == 75, "Multiple densities merged");
             }
+            foreach (string stroke in new[] { null, "CUT", "WHITE" })
+            {
+                var page = new ExportPage(new ExportApp()); var layer = page.CreateLayer("Art");
+                var white = layer.Add("WHITE", 80); var art = layer.Add(null);
+                white.Outline.Type = 1;
+                white.Outline.Color = new ExportColor { IsSpot = stroke != null, SpotColorName = stroke };
+                bool sorted = false;
+                int count = PrintSpotPlateOrder.Prepare(page.App, page, () =>
+                {
+                    sorted = true;
+                    Check(page.Layers.Count == 1 && (stroke != "CUT" || white.Fill.Type == 0), "CUT sorted before detaching its stroke or after moving inks");
+                });
+                var plate = page.PaintOrder().Last();
+                Check(sorted && count == 1 && plate.OverprintFill && plate.Fill.UniformColor.Tint == 80, "Outlined plate lost its tint");
+                if (stroke == "WHITE")
+                    Check(plate == white && white.Outline.Type == 1 && white.OverprintOutline, "Same-ink outline lost");
+                else
+                    Check(plate != white && plate.Outline.Type == 0 && white.Fill.Type == 0 && white.Outline.Type == 1 &&
+                        white.Outline.Color.SpotColorName == stroke && layer.Shapes.SequenceEqual(new[]{white, art}), "Original stroke lost or moved");
+            }
             var ordinary = new ExportPage(new ExportApp()); var ordinaryLayer = ordinary.CreateLayer("Art");
             ordinaryLayer.Add("CUT"); ordinaryLayer.Add("white"); ordinaryLayer.Add(null);
             var unchanged = ordinary.PaintOrder().ToArray();
@@ -140,6 +160,14 @@ public sealed class ExportShape
     public List<ExportShape> Shapes = new List<ExportShape>(); public ExportClip PowerClip;
     public double X = 10, Y = 20, Width = 30, Height = 40;
     private bool overprint;
+    public bool OverprintOutline;
+    public ExportShape Duplicate(double dx, double dy)
+    {
+        var copy = Layer.Add(Fill.UniformColor.SpotColorName, (int)Fill.UniformColor.Tint);
+        copy.Outline.Type = Outline.Type; copy.Outline.Color = Outline.Color;
+        copy.X = X + dx; copy.Y = Y + dy;
+        return copy;
+    }
     public bool OverprintFill { get => overprint; set { if (Layer.Page.App.Failure != "overprint") overprint = value; } }
     public void GetBoundingBox(out double x, out double y, out double w, out double h, bool outline)
     { x = X; y = Y; w = Width; h = Height; }
@@ -161,10 +189,10 @@ public sealed class ExportRange
         }
     }
 }
-public sealed class ExportFill { public int Type; public ExportColor UniformColor = new ExportColor(); }
+public sealed class ExportFill { public int Type; public ExportColor UniformColor = new ExportColor(); public void ApplyNoFill() => Type = 0; }
 public sealed class ExportBitmap { public int SizeWidth, SizeHeight; }
 public sealed class ExportColor { public bool IsSpot; public string SpotColorName; public double Tint; }
-public sealed class ExportOutline { public int Type; }
+public sealed class ExportOutline { public int Type; public ExportColor Color; public void SetNoOutline() => Type = 0; }
 public sealed class ExportClip { public List<ExportShape> Shapes; }
 public sealed class ExportTransparency { public int Type; }
 public sealed class ExportEffects { public int Count; }

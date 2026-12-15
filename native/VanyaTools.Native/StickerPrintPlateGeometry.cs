@@ -40,29 +40,65 @@ namespace VanyaTools.Native
         internal static object Curve(object document,PathGeometry geometry,double left,double top,double trapping=0,StickerPrintPlateMemory memory=null)
         {
             var groups=StickerPrintPlatePartition.Groups(geometry,trapping);
-            var sources=groups.Select(group=>Source(document,group,left,top)).ToArray();
+            var bulk=StickerPrintPlateArray.For(document);
+            var sources=groups.Select(group=>bulk?.TryCreate(document,group,left,top) ?? Source(document,group,left,top)).ToArray();
             memory?.Mark("native source curve built");
             dynamic curve;
-            if(Math.Abs(trapping)<1e-9)curve=sources[0];
+            double verifiedArea=0;
+            const double minArea=.000001;
+            if(Math.Abs(trapping)<1e-9)
+            {
+                curve=sources[0];
+                // At zero offset the traced, closed, oppositely wound alpha
+                // loops are unchanged. Compute their signed area in one pass.
+                verifiedArea=TraceArea(geometry);
+            }
             else
             {
                 curve=((dynamic)document).CreateCurve();
+                int nodes=0;
                 foreach(dynamic source in sources)
                 {
                     dynamic part=source.Contour(Math.Abs(trapping),trapping>0?CorelConstants.CdrContourOutside:CorelConstants.CdrContourInside,
                         CorelConstants.CdrContourRoundCap,CorelConstants.CdrContourCornerRound,0d);
                     // A negative choke may erase one small isolated island.
-                    if(part==null || Convert.ToInt32(part.Nodes.Count)==0)continue;
+                    if(part==null)continue;
+                    int count=Convert.ToInt32(part.Nodes.Count);
+                    if(count==0)continue;
                     if(!Convert.ToBoolean(part.Closed))throw new InvalidOperationException("Не удалось замкнуть контур печатной плашки.");
+                    if(count>200000-nodes)throw new InvalidOperationException("После треппинга слишком много узлов. Создайте плашку частями.");
+                    // Groups cannot intersect, even after spreading. Once one
+                    // survives, the other groups cannot cancel its ink. Never
+                    // ask Corel for Area on the union of thousands of paths.
+                    if(verifiedArea<minArea)verifiedArea+=Math.Abs(Convert.ToDouble(part.Area));
                     curve.AppendCurve(part);
-                    if(Convert.ToInt32(curve.Nodes.Count)>200000)throw new InvalidOperationException("После треппинга слишком много узлов. Создайте плашку частями.");
+                    nodes+=count;
                 }
+                if(Convert.ToInt32(curve.Nodes.Count)!=nodes)throw new InvalidOperationException("Corel не добавил все контуры плашки.");
             }
-            Log.Info("Printing-plate trapping batches: paths="+geometry.Figures.Count+", batches="+groups.Count+".");
-            if(curve==null || Convert.ToInt32(curve.Nodes.Count)==0 || !Convert.ToBoolean(curve.Closed) || Math.Abs(Convert.ToDouble(curve.Area))<.000001)
+            Log.Info("Printing-plate trapping batches: paths="+geometry.Figures.Count+", batches="+groups.Count+", arrays="+(bulk?.Created ?? 0)+".");
+            if(curve==null || Convert.ToInt32(curve.Nodes.Count)==0 || !Convert.ToBoolean(curve.Closed) || !(verifiedArea>=minArea))
                 throw new InvalidOperationException("Треппинг полностью убрал плашку. Уменьшите отрицательный треппинг.");
             if(Convert.ToInt32(curve.Nodes.Count)>200000)throw new InvalidOperationException("После треппинга слишком много узлов. Создайте плашку частями.");
             return (object)curve;
+        }
+        private static double TraceArea(PathGeometry geometry)
+        {
+            double twiceArea=0;
+            foreach(var figure in geometry.Figures)
+            {
+                Point origin=figure.StartPoint,prev=origin;
+                void Add(Point next)
+                {
+                    twiceArea+=(prev.X-origin.X)*(next.Y-origin.Y)-(prev.Y-origin.Y)*(next.X-origin.X);
+                    prev=next;
+                }
+                foreach(var segment in figure.Segments)
+                    if(segment is PolyLineSegment line)foreach(var point in line.Points)Add(point);
+                    else if(segment is LineSegment single)Add(single.Point);
+                    else throw new InvalidOperationException("Не удалось проверить контур печатной плашки.");
+            }
+            return Math.Abs(twiceArea)*.5;
         }
         private static object Source(object document,System.Collections.Generic.IReadOnlyList<PathFigure> figures,double left,double top)
         {

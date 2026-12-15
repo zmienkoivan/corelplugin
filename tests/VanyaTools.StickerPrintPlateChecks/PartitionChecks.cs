@@ -16,7 +16,7 @@ internal static class PartitionChecks
         }
         foreach(double trap in new[]{-.1,0,.1,.5})
         {
-            var app=new PlateApp();
+            var app=new PlateApp{Failure="whole-area"};
             var batched=(PlateCurve)StickerPrintPlateGeometry.Curve(app.Document,grid,0,0,trap);
             var reference=(PlateCurve)StickerPrintPlateGeometry.Curve(new PlateApp().Document,grid,0,0);
             if(trap!=0)reference=reference.Contour(Math.Abs(trap),trap>0?1:0,1,2,0);

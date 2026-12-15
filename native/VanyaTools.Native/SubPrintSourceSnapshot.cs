@@ -14,6 +14,8 @@ namespace VanyaTools.Native
         private object _layer;
         private bool _group,_disposed,_dirty;
         internal object Range {get;private set;}
+        internal int PlateCount {get;private set;}
+        internal string Inks {get;private set;}
         internal bool CleanupFailed {get;private set;}
         private SubPrintSourceSnapshot(object app,object document,object page)
         {
@@ -29,11 +31,22 @@ namespace VanyaTools.Native
             {
                 // Preflight effects/technical inks before changing any objects.
                 range=SubPrintRaster.PrintableRange(app,range);
+                var plates=new List<object>();
+                var cuts=new List<object>();
+                if(!shadowsOnly)
+                {
+                    var inks=new HashSet<string>(StringComparer.Ordinal);
+                    range=SubPrintRaster.SeparatePlates(app,range,plates,cuts,inks);
+                    if(options.UvEnabled && plates.Count==0)
+                        throw new InvalidOperationException("Выделите WHITE или CLEAR отдельными объектами вместе с рисунком либо отключите сведение цвета UV.");
+                    result.PlateCount=plates.Count;
+                    if(plates.Count>0)result.Inks=String.Join(",",inks);
+                }
                 range=SubPrintShadows.IncludeCompanions(app,range);
                 if(shadowsOnly)SubPrintShadows.Preflight(range,dpi);
                 else SubPrintRaster.Preflight(range,options,crop);
                 foreach(object shape in Items(range))CollectIds(shape,result._before,0);
-                ((dynamic)document).BeginCommandGroup("Vanya Tools — подготовка SUB");result._group=true;
+                ((dynamic)document).BeginCommandGroup("Vanya Tools — подготовка печати");result._group=true;
                 object duplicates;
                 try {duplicates=(object)((dynamic)range).Duplicate(0d,0d);}
                 catch(Exception error){result.CleanupFailed=true;throw new PrintTextCleanupException(error);}
@@ -46,8 +59,12 @@ namespace VanyaTools.Native
                     result.Range=PrintTextSnapshot.OutlineOwned(app,document,(object)prepared);
                     return result;
                 }
-                object raster=SubPrintRaster.Prepare(app,page,options,crop,duplicates,layer=>result._layer=layer);
-                dynamic ready=((dynamic)app).CreateShapeRange();ready.Add((dynamic)raster);result.Range=(object)ready;
+                object raster=SubPrintRaster.Prepare(app,page,options,crop,duplicates,layer=>result._layer=layer,result.PlateCount>0);
+                dynamic ready=((dynamic)app).CreateShapeRange();ready.Add((dynamic)raster);
+                foreach(dynamic cut in cuts)ready.Add(cut);
+                foreach(dynamic plate in plates)ready.Add(plate);
+                if(Convert.ToInt32(ready.Count)!=plates.Count+cuts.Count+1)throw new InvalidOperationException("Не все плашки или контуры попали в копию для печати.");
+                result.Range=(object)ready;
                 return result;
             }
             catch {result.Dispose();throw;}
@@ -85,7 +102,7 @@ namespace VanyaTools.Native
         {
             var ids=new HashSet<int>();CollectIds(shape,ids,0);
             foreach(int id in ids)if(_before.Contains(id))
-                throw new InvalidOperationException("В служебной копии SUB найден исходный объект; изменение и удаление остановлены.");
+                    throw new InvalidOperationException("В служебной копии найден исходный объект. Изменение и удаление остановлены.");
         }
         private void FindOwned(object value,object range,HashSet<int> seen,int depth)
         {

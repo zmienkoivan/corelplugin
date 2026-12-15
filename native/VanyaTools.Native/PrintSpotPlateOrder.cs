@@ -17,6 +17,7 @@ namespace VanyaTools.Native
             internal int Id;
             internal string Ink;
             internal double Tint, X, Y, Width, Height;
+            internal bool HasOutline;
         }
 
         // A windowless SUB copy can edit curves on existing layers, but must
@@ -41,9 +42,42 @@ namespace VanyaTools.Native
             return plates;
         }
 
-        internal static int Prepare(object application, object exportPage)
+        // A process or CUT stroke must stay in its original drawing order.
+        // Keep the stroke on the old object and move only its duplicate's
+        // spot fill. A stroke in the same ink moves with its fill.
+        private static void SeparateOutline(Plate plate)
+        {
+            if(!plate.HasOutline)return;
+            dynamic shape=plate.Shape;
+            dynamic color=shape.Outline.Color;
+            if(Convert.ToBoolean(color.IsSpot) && Convert.ToString(color.SpotColorName)==plate.Ink)return;
+            if(Convert.ToInt32(shape.Transparency.Type)!=0 || Convert.ToInt32(shape.Effects.Count)!=0)
+                throw Failure("У "+plate.Ink+" есть абрис и эффекты. Отделите абрис перед отправкой");
+            dynamic fill=shape.Duplicate(0d,0d);
+            if(fill==null || Id((object)fill)==plate.Id)throw Failure("Не удалось отделить абрис "+plate.Ink);
+            fill.Outline.SetNoOutline();
+            Plate isolated=Read((object)fill);
+            if(isolated==null || isolated.HasOutline || isolated.Ink!=plate.Ink || Math.Abs(isolated.Tint-plate.Tint)>1e-6 ||
+                !SameBounds(plate,isolated))throw Failure("Изменились границы заливки "+plate.Ink+" при отделении абриса");
+            shape.Fill.ApplyNoFill();
+            if(Convert.ToInt32(shape.Fill.Type)!=0 || Convert.ToInt32(shape.Outline.Type)==0)
+                throw Failure("Не удалось сохранить отдельный абрис "+plate.Ink);
+            plate.Shape=isolated.Shape;plate.Id=isolated.Id;plate.HasOutline=false;
+        }
+
+        private static bool SameBounds(Plate first,Plate second) =>
+            Math.Abs(second.X-first.X)<=PrintExportBounds.TransferToleranceMm &&
+            Math.Abs(second.Y-first.Y)<=PrintExportBounds.TransferToleranceMm &&
+            Math.Abs(second.Width-first.Width)<=PrintExportBounds.TransferToleranceMm &&
+            Math.Abs(second.Height-first.Height)<=PrintExportBounds.TransferToleranceMm;
+
+        internal static int Prepare(object application, object exportPage, Action sortCutContours = null)
         {
             var plates = Scan(exportPage, null);
+            foreach(Plate plate in plates)SeparateOutline(plate);
+            // Include CUT strokes just detached from spot fills. The ink
+            // layers must still be created above the sorted cut layer.
+            sortCutContours?.Invoke();
             if (plates.Count == 0) return 0;
             var timing = Stopwatch.StartNew();
             foreach (string ink in new[] { "WHITE", "CLEAR" })
@@ -66,12 +100,11 @@ namespace VanyaTools.Native
                 {
                     dynamic shape = plate.Shape;
                     shape.OverprintFill = true;
+                    if(plate.HasOutline)shape.OverprintOutline=true;
                     Plate after = Read(plate.Shape);
                     if (after == null || after.Ink != plate.Ink || Math.Abs(after.Tint - plate.Tint) > 1e-6 ||
-                        Math.Abs(after.X - plate.X) > PrintExportBounds.TransferToleranceMm ||
-                        Math.Abs(after.Y - plate.Y) > PrintExportBounds.TransferToleranceMm ||
-                        Math.Abs(after.Width - plate.Width) > PrintExportBounds.TransferToleranceMm ||
-                        Math.Abs(after.Height - plate.Height) > PrintExportBounds.TransferToleranceMm ||
+                        !SameBounds(plate,after) || after.HasOutline!=plate.HasOutline ||
+                        (plate.HasOutline && !Convert.ToBoolean(shape.OverprintOutline)) ||
                         !Convert.ToBoolean(shape.OverprintFill))
                         throw Failure("При подготовке " + ink + " изменились геометрия, плотность или наложение");
                 }
@@ -120,15 +153,14 @@ namespace VanyaTools.Native
             if (!Convert.ToBoolean(color.IsSpot)) return null;
             string ink = Convert.ToString(color.SpotColorName);
             if (ink != "WHITE" && ink != "CLEAR") return null;
-            if (Convert.ToInt32(shape.Outline.Type) != 0)
-                throw Failure("Печатная плашка " + ink + " имеет абрис. Отделите абрис от плашки перед отправкой");
+            bool outline=Convert.ToInt32(shape.Outline.Type)!=0;
             double x, y, w, h;
-            shape.GetBoundingBox(out x, out y, out w, out h, true);
+            shape.GetBoundingBox(out x, out y, out w, out h, false);
             double tint = Convert.ToDouble(color.Tint);
             if (!PrintExportBounds.Finite(x) || !PrintExportBounds.Finite(y) || !PrintExportBounds.Finite(w) ||
                 !PrintExportBounds.Finite(h) || !PrintExportBounds.Finite(tint) || w <= 0 || h <= 0 || tint < 0 || tint > 100)
                 throw Failure("Некорректный размер или плотность " + ink);
-            return new Plate { Shape = value, Id = Id(value), Ink = ink, Tint = tint, X = x, Y = y, Width = w, Height = h };
+            return new Plate { Shape = value, Id = Id(value), Ink = ink, Tint = tint, X = x, Y = y, Width = w, Height = h, HasOutline=outline };
         }
 
         private static object PowerClip(object shape)

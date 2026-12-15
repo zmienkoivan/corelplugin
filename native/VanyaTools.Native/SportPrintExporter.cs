@@ -17,6 +17,7 @@ namespace VanyaTools.Native
             public double WidthMm, HeightMm;
             public long Bytes;
             public int SortedCutContours;
+            internal string RasterInks;
         }
 
         public static async Task<Result> ExportCurrentPage(string folder, int dpi)
@@ -102,8 +103,8 @@ namespace VanyaTools.Native
             // Selected objects are exported from an ordinary, explicitly sized
             // temporary page. PDF's selection mode is unreliable in Focus mode.
             bool sub = String.Equals(processName, "SUB", StringComparison.OrdinalIgnoreCase);
-            var rasterOptions=(subRaster??new SubPrintRasterOptions()).Copy();rasterOptions.Validate();
-            if(rasterOptions.Enabled && !sub)throw new InvalidOperationException("Общий растр доступен только для SUB.");
+            var rasterOptions=(subRaster??new SubPrintRasterOptions()).ForProcess(processName);
+            rasterOptions.Validate();
             if(rasterOptions.Enabled)dpi=rasterOptions.Dpi;
             bool lossless = selectionOnly || sub;
             var previous = new List<KeyValuePair<string, object>>();
@@ -125,7 +126,6 @@ namespace VanyaTools.Native
                     publisher = selectionWorkspace.Document;
                     result.WidthMm = selectionWorkspace.PageWidthMm;
                     result.HeightMm = selectionWorkspace.PageHeightMm;
-                    result.SortedCutContours = selectionWorkspace.SortedCutContours;
                 }
                 else
                 {
@@ -141,7 +141,15 @@ namespace VanyaTools.Native
                 PrintExportBounds.RequirePage(result.WidthMm, result.HeightMm, selected ? "Выделение" : "Активная страница");
                 // Windowless SUB workspaces already passed the technical ink scan.
                 if (selectionWorkspace != null && !selectionWorkspace.Windowless)
-                    PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page);
+                {
+                    Action sort = null;
+                    if (sortCutContours)
+                        sort = () => result.SortedCutContours = UvCutContourOrder.Sort((object)app, selectionWorkspace.Page);
+                    int plates=PrintSpotPlateOrder.Prepare((object)app, selectionWorkspace.Page, sort);
+                    result.RasterInks=selectionWorkspace.RasterInks;
+                    if(selectionWorkspace.RasterPlateCount>0 && plates!=selectionWorkspace.RasterPlateCount)
+                        throw new InvalidOperationException("Corel не перенёс все плашки в печатную копию.");
+                }
                 bool useLzw = sub && selectionWorkspace?.UseLzw == true;
                 var values = Settings(dpi, false, lossless, useLzw);
 
