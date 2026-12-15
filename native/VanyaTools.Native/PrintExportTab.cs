@@ -23,9 +23,13 @@ namespace VanyaTools.Native
         private readonly List<KeyValuePair<int, Button>> _jobs = new List<KeyValuePair<int, Button>>();
         private readonly TextBlock[] _folders = new TextBlock[5];
         private readonly ComboBox[] _icc = new ComboBox[5];
+        private readonly CheckBox[] _quickIcc = new CheckBox[5];
+        private static readonly string[] QueueNames = {
+            "PDF / SUB", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
         private readonly TextBlock _result;
         private readonly ComboBox _quality;
-        private readonly List<SubRasterControls> _subRasterControls = new List<SubRasterControls>();
+        private readonly SubRasterControls _raster = new SubRasterControls();
+        private readonly Expander _advanced;
         private readonly List<StackPanel> _pendingPanels = new List<StackPanel>();
         private readonly List<Button> _retryButtons = new List<Button>();
         private string _pendingManifest, _pendingState;
@@ -55,23 +59,25 @@ namespace VanyaTools.Native
             };
             _panel.Children.Add(_quality);
             _panel.Children.Add(CreateIccControls());
-            _panel.Children.Add(CreateSubRasterControls());
+            _advanced = new Expander { Content = CreateSubRasterControls(), Margin = new Thickness(0, 3, 0, 4) };
+            _panel.Children.Add(_advanced);
             _panel.Children.Add(CreatePendingControls());
             AddJob(0, "Экспортировать PDF для печати", null);
             DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
                 "Текст выводится кривыми. Тени и PowerClip подготавливаются автоматически. " +
                 "Сведение объединяет рисунок и тени в один растр. Отдельные WHITE, CLEAR и CUT остаются векторными. " + PrintIccOptions.Help);
-            _quickPanel = DockerLayout.ToolGroup("Очередь печати", "Отправка файлов в очередь печати. " +
-                "DTF/UV — выделение, SUB — выделение или активный лист. Папки очередей задаются в настройках.");
+            _quickPanel = DockerLayout.ToolGroup("Очередь печати",
+                "DTF и UV печатают выделение. SUB также позволяет отправить активный лист. " +
+                "Галочка ICC под кнопкой сохраняет профили Corel. Звёздочка означает вручную выбранный профиль. " +
+                "Снимите галочку для отправки без профилей. Сведение в растр находится в «Печать → Дополнительные настройки».");
             var quick = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 5 };
-            quick.Children.Add(CreateJobButton(1, "DTF · красная", Color.FromRgb(183, 48, 56), true));
-            quick.Children.Add(CreateJobButton(2, "DTF · синяя", Color.FromRgb(35, 100, 190), true));
-            quick.Children.Add(CreateJobButton(3, "UV · зелёная", Color.FromRgb(34, 126, 72), true));
-            quick.Children.Add(CreateJobButton(4, "UV · жёлтая", Color.FromRgb(242, 201, 76), true));
-            quick.Children.Add(CreateJobButton(0, "Сублимация", Color.FromRgb(88, 101, 116), true));
+            quick.Children.Add(CreateQuickJob(1, Color.FromRgb(183, 48, 56)));
+            quick.Children.Add(CreateQuickJob(2, Color.FromRgb(35, 100, 190)));
+            quick.Children.Add(CreateQuickJob(3, Color.FromRgb(34, 126, 72)));
+            quick.Children.Add(CreateQuickJob(4, Color.FromRgb(242, 201, 76)));
+            quick.Children.Add(CreateQuickJob(0, Color.FromRgb(88, 101, 116)));
             _quickPanel.Children.Add(quick);
-            _quickPanel.Children.Add(CreateSubRasterControls());
             _quickPanel.Children.Add(CreatePendingControls());
             _result = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             _panel.Children.Add(_result);
@@ -163,24 +169,44 @@ namespace VanyaTools.Native
         private static TextBlock Title(string text) => new TextBlock { Text = text, FontSize = 14,
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 5) };
 
+        private FrameworkElement CreateQuickJob(int index, Color color)
+        {
+            var column = new StackPanel();
+            column.Children.Add(CreateJobButton(index, QueueNames[index], color, true));
+            var toggle = _quickIcc[index] = new CheckBox {
+                FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 2),
+                Padding = new Thickness(2, 0, 0, 0), MinHeight = 19
+            };
+            AutomationProperties.SetName(toggle, "С профилем ICC · " + QueueNames[index]);
+            toggle.Click += (_, __) => SelectIcc(index, toggle.IsChecked == true
+                ? _settings.IccFor(index).EnabledMode : PrintIccMode.Remove);
+            column.Children.Add(toggle);
+            return column;
+        }
+
+        private void SelectIcc(int index, PrintIccMode mode)
+        {
+            if (_refreshing) return;
+            try { _settings.SetIccMode(index, mode); }
+            catch (Exception error) { Refresh(); _status(error.Message, true); }
+        }
+
         private FrameworkElement CreateIccControls()
         {
             var panel = new StackPanel();
             var queues = new StackPanel();
-            string[] labels = { "ICC · PDF / SUB", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
-            for (int i = 0; i < labels.Length; i++)
+            for (int i = 0; i < QueueNames.Length; i++)
             {
                 int index = i;
                 var mode = _icc[i] = new ComboBox { FontSize = 11, MinHeight = 27,
                     ToolTip = new TextBlock { Text = PrintIccOptions.Help, MaxWidth = 350, TextWrapping = TextWrapping.Wrap } };
-                AutomationProperties.SetName(mode, "Профили ICC · " + labels[i]);
+                AutomationProperties.SetName(mode, "Профили ICC · " + QueueNames[i]);
                 mode.SelectionChanged += (_, __) =>
                 {
-                    if (_refreshing || mode.SelectedIndex < 0) return;
-                    try { _settings.SetIccMode(index, (PrintIccMode)mode.SelectedIndex); }
-                    catch (Exception error) { Refresh(); _status(error.Message, true); }
+                    if (mode.SelectedIndex >= 0) SelectIcc(index, (PrintIccMode)mode.SelectedIndex);
                 };
-                (i == 0 ? panel : queues).Children.Add(DockerLayout.FieldRow(labels[i], mode, 0));
+                (i == 0 ? panel : queues).Children.Add(DockerLayout.FieldRow(i == 0 ? "ICC · PDF / SUB" : QueueNames[i], mode, 0));
             }
             panel.Children.Add(new Expander { Header = "Профили ICC · DTF и UV", Content = queues });
             return panel;
@@ -188,16 +214,15 @@ namespace VanyaTools.Native
 
         private FrameworkElement CreateSubRasterControls()
         {
-            var controls = new SubRasterControls {
-                Enabled = new CheckBox { Content = "SUB · Преобразовать в растр", FontSize = 11,
-                    Margin = new Thickness(1, 5, 0, 3) },
-                Uv = new CheckBox { Content = "UV · Свести цвет с WHITE/CLEAR", FontSize = 11,
-                    Margin = new Thickness(1, 0, 0, 3) },
-                Model = new ComboBox { ItemsSource = new[] { "RGB", "CMYK" }, MinHeight = 27,
-                    FontSize = 11, Margin = new Thickness(0, 0, 3, 0) },
-                Dpi = new ComboBox { ItemsSource = new[] { "150 DPI", "300 DPI", "600 DPI" },
-                    MinHeight = 27, FontSize = 11 }
-            };
+            var controls = _raster;
+            controls.Enabled = new CheckBox { Content = "SUB · Преобразовать в растр", FontSize = 11,
+                Margin = new Thickness(1, 5, 0, 3) };
+            controls.Uv = new CheckBox { Content = "UV · Свести цвет с WHITE/CLEAR", FontSize = 11,
+                Margin = new Thickness(1, 0, 0, 3) };
+            controls.Model = new ComboBox { ItemsSource = new[] { "RGB", "CMYK" }, MinHeight = 27,
+                FontSize = 11, Margin = new Thickness(0, 0, 3, 0) };
+            controls.Dpi = new ComboBox { ItemsSource = new[] { "150 DPI", "300 DPI", "600 DPI" },
+                MinHeight = 27, FontSize = 11 };
             var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 5),
                 ToolTip = new TextBlock { MaxWidth = 360, TextWrapping = TextWrapping.Wrap, Text =
                     "Сведение объединяет цвет и тени в один RGB- или CMYK-растр. Для смешанных профилей оставьте сведение выключенным. " +
@@ -221,7 +246,6 @@ namespace VanyaTools.Native
             controls.Enabled.Checked += (_, __) => Save(); controls.Enabled.Unchecked += (_, __) => Save();
             controls.Uv.Checked += (_, __) => Save(); controls.Uv.Unchecked += (_, __) => Save();
             controls.Model.SelectionChanged += (_, __) => Save(); controls.Dpi.SelectionChanged += (_, __) => Save();
-            _subRasterControls.Add(controls);
             return panel;
         }
 
@@ -287,6 +311,14 @@ namespace VanyaTools.Native
                         items.Add(new PrintIccOptions { Mode = PrintIccMode.Assign, ProfilePath = icc.ProfilePath }.Description);
                     _icc[i].ItemsSource = items;
                     _icc[i].SelectedIndex = (int)icc.Mode;
+                    var toggle = _quickIcc[i];
+                    toggle.IsChecked = icc.Mode != PrintIccMode.Remove;
+                    toggle.Content = icc.EnabledMode == PrintIccMode.Assign ? "ICC*" : "ICC";
+                    toggle.ToolTip = new TextBlock { MaxWidth = 315, TextWrapping = TextWrapping.Wrap,
+                        Text = QueueNames[i] + "\n" + icc.Description + "\n" +
+                            (toggle.IsChecked == true ? "Снимите галочку для отправки без профилей." :
+                            icc.EnabledMode == PrintIccMode.Assign ? "Включить выбранный профиль. " + items[2] :
+                            "Включите, чтобы сохранить профили из CorelDRAW.") };
                     if (_folders[i] == null) continue;
                     string path = _settings.Folder(i);
                     _folders[i].Text = String.IsNullOrWhiteSpace(path) ? "Папка не выбрана" : path;
@@ -294,19 +326,18 @@ namespace VanyaTools.Native
                 }
                 _quality.SelectedIndex = _settings.PrintDpi == 150 ? 1 : 0;
                 var raster = _settings.SubRasterFor();
-                foreach (var controls in _subRasterControls)
-                {
-                    controls.Enabled.IsChecked = raster.Enabled;
-                    controls.Uv.IsChecked = raster.UvEnabled;
-                    controls.Model.SelectedIndex = raster.Cmyk ? 1 : 0;
-                    controls.Dpi.SelectedIndex = raster.Dpi == 150 ? 0 : raster.Dpi == 600 ? 2 : 1;
-                    controls.Model.IsEnabled = controls.Dpi.IsEnabled = raster.Enabled || raster.UvEnabled;
-                }
+                _raster.Enabled.IsChecked = raster.Enabled;
+                _raster.Uv.IsChecked = raster.UvEnabled;
+                _raster.Model.SelectedIndex = raster.Cmyk ? 1 : 0;
+                _raster.Dpi.SelectedIndex = raster.Dpi == 150 ? 0 : raster.Dpi == 600 ? 2 : 1;
+                _raster.Model.IsEnabled = _raster.Dpi.IsEnabled = raster.Enabled || raster.UvEnabled;
+                string active = raster.Enabled ? (raster.UvEnabled ? "SUB, UV" : "SUB") : raster.UvEnabled ? "UV" : "";
+                _advanced.Header = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Дополнительные настройки" +
+                    (active.Length == 0 ? "" : "\nРастр включён · " + active) };
                 foreach (var job in _jobs)
                 {
-                    string[] names = { "Сублимация / печать PDF", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
                     string path = _settings.Folder(job.Key);
-                    job.Value.ToolTip = new TextBlock { Text = names[job.Key] + "\n" +
+                    job.Value.ToolTip = new TextBlock { Text = QueueNames[job.Key] + "\n" +
                         (job.Key == 0 ? "PDF 1:1: выделение или активная страница после подтверждения" :
                             "PDF 1:1: только выделение. Выделите объекты в Corel, чтобы включить кнопку.") + "\n" +
                         (String.IsNullOrWhiteSpace(path) ? "Папка не выбрана. Откройте настройки печати." : path) + "\n" +

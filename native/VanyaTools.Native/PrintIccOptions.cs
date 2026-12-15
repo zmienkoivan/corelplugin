@@ -15,7 +15,20 @@ namespace VanyaTools.Native
             "При сведении в общий растр цвет сначала переводится в выбранную модель RGB или CMYK.";
         public PrintIccMode Mode { get; set; }
         public string ProfilePath { get; set; } = "";
-        internal PrintIccOptions Copy() => new PrintIccOptions { Mode = Mode, ProfilePath = ProfilePath ?? "" };
+        // A saved path alone does not mean the user chose that profile.
+        // Remember the active choice while the quick ICC switch is off.
+        public bool RestoreAssigned { get; set; }
+        internal PrintIccMode EnabledMode => (Mode == PrintIccMode.Assign ||
+            (Mode == PrintIccMode.Remove && RestoreAssigned && !String.IsNullOrWhiteSpace(ProfilePath)))
+            ? PrintIccMode.Assign : PrintIccMode.Preserve;
+        internal PrintIccOptions Copy() => new PrintIccOptions {
+            Mode = Mode, ProfilePath = ProfilePath ?? "", RestoreAssigned = RestoreAssigned };
+        internal void SelectMode(PrintIccMode mode)
+        {
+            RestoreAssigned = mode == PrintIccMode.Remove && EnabledMode == PrintIccMode.Assign;
+            Mode = mode;
+            Validate();
+        }
         internal void Validate()
         {
             if (!Enum.IsDefined(typeof(PrintIccMode), Mode)) throw new InvalidOperationException("Выберите режим ICC.");

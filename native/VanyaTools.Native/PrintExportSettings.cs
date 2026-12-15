@@ -93,8 +93,7 @@ namespace VanyaTools.Native
         {
             var next = Snapshot();
             if (next.Icc[index].Mode == mode) return;
-            next.Icc[index].Mode = mode;
-            next.Icc[index].Validate();
+            next.Icc[index].SelectMode(mode);
             Commit(next);
         }
 
@@ -212,9 +211,9 @@ namespace VanyaTools.Native
                 next.UvYellowFolder = NormalizeFolder(fields[4].Text);
                 for (int i = 0; i < modes.Length; i++)
                 {
-                    var options = new PrintIccOptions { Mode = (PrintIccMode)modes[i].SelectedIndex,
-                        ProfilePath = profiles[i].Text.Trim().Trim('"') };
-                    options.Validate(); next.Icc[i] = options;
+                    var options = next.Icc[i];
+                    options.ProfilePath = profiles[i].Text.Trim().Trim('"');
+                    options.SelectMode((PrintIccMode)modes[i].SelectedIndex);
                 }
                 Commit(next); SyncValues(true);
                 status("Пять папок печати и индивидуальные режимы ICC сохранены на этом компьютере.", false);
