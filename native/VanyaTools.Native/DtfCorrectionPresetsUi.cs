@@ -60,6 +60,8 @@ namespace VanyaTools.Native
                 _screenLpi.Text=DtfOutlineUnits.Format(options.HalftoneLpi); _screenAngle.Text=options.HalftoneAngle.ToString(System.Globalization.CultureInfo.CurrentCulture);
                 _screenDot.Text=DtfOutlineUnits.Format(options.HalftoneDotMm); _automaticDot=options.HalftoneAutoDot;
                 _screenBoost.Text=options.HalftoneColorBoost.ToString();
+                _screenHighlights.Text=options.HalftoneHighlightCutoffPercent.ToString();
+                _screenMinDot.Text=DtfOutlineUnits.Format(options.HalftoneMinDotMm);
                 _screenAuto.Content=_automaticDot?"Авто ✓":"Авто";
             }
             finally { _syncing=false; _preparationSync=false; }

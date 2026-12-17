@@ -235,8 +235,38 @@ internal static partial class Program
             var prepOptions=(DtfCorrectionOptions)prepArgs[0];
             Check(prepOptions.HalftoneAngle==-22.5 && prepOptions.HalftoneDotMm==.4 && !prepOptions.HalftoneAutoDot,"Preparation settings lost");
             Check(prepOptions.KnockoutSoft && prepOptions.HalftoneShape==DtfDotShape.Star && prepOptions.HalftoneColorBoost==50,"Soft knockout, shape or boost was not sent to processing");
+            oldPreview=after.Source;
+            Field<Button>(window,"_screenDust").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Math.Abs(Field<Slider>(window,"_screenMinDotSlider").Value-.2)<1e-8 &&
+                Field<Slider>(window,"_screenHighlightsSlider").Value==5,"Dust preset ignored manual maximum");
+            prepArgs=new object[]{null};
+            Check((bool)Call(window,"ReadOptions",prepArgs) && ((DtfCorrectionOptions)prepArgs[0]).Preparation().MinDotMm==.2,
+                "Minimum dot size not passed to print preparation");
+            Field<TextBox>(window,"_screenMinDot").Text="0,18";
+            Field<Slider>(window,"_screenHighlightsSlider").Value=9;
+            prepArgs=new object[]{null};
+            Check((bool)Call(window,"ReadOptions",prepArgs),"Valid dust settings rejected");
+            var print=((DtfCorrectionOptions)prepArgs[0]).Preparation();
+            Check(print.MinDotMm==.18 && print.HighlightCutoffPercent==9,"Dust settings not synchronized");
+            Until(()=>apply.IsEnabled && !ReferenceEquals(after.Source,oldPreview),"Dust preview did not update");
+            Field<TextBox>(window,"_screenMinDot").Text="0,5"; prepArgs=new object[]{null};
+            Check(!(bool)Call(window,"ReadOptions",prepArgs),"Minimum above manual dot size accepted");
+            Field<Button>(window,"_screenResetCutoffs").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            prepArgs=new object[]{null};
+            Check((bool)Call(window,"ReadOptions",prepArgs),"Reset left invalid settings");
+            print=((DtfCorrectionOptions)prepArgs[0]).Preparation();
+            Check(print.MinDotMm==0 && print.HighlightCutoffPercent==0 && print.DotDiameterMm==.4 && !print.AutoDot,
+                "Reset should clear only dust settings");
             Field<Button>(window,"_screenAuto").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Field<bool>(window,"_automaticDot"),"Automatic dot size cannot be restored");
+            Field<ComboBox>(window,"_screenMode").SelectedIndex=0;
+            Field<TextBox>(window,"_screenLpi").Text="200";
+            Field<Button>(window,"_screenDust").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            prepArgs=new object[]{null};
+            Check((bool)Call(window,"ReadOptions",prepArgs) && ((DtfCorrectionOptions)prepArgs[0]).HalftoneMinDotMm==.06,
+                "Dust preset ignored fine grid pitch");
+            Field<Button>(window,"_screenResetCutoffs").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Field<ComboBox>(window,"_screenMode").SelectedIndex=1;
             Field<TextBox>(window,"_screenLpi").Text="0"; prepArgs=new object[]{null};
             Check(!(bool)Call(window,"ReadOptions",prepArgs),"Invalid LPI accepted");
             Field<TextBox>(window,"_screenLpi").Text="20";
@@ -402,6 +432,7 @@ internal static partial class Program
         preset.Settings.Knockout=true;preset.Settings.KnockoutColor="#00AAFF";preset.Settings.KnockoutTolerance=12;
         preset.Settings.Halftone=true;preset.Settings.HalftoneAlphaOnly=true;preset.Settings.HalftoneAutoDot=false;
         preset.Settings.HalftoneLpi=28;preset.Settings.HalftoneAngle=-30;preset.Settings.HalftoneDotMm=.75;
+        preset.Settings.HalftoneMinDotMm=.25;preset.Settings.HalftoneHighlightCutoffPercent=5;
         preset.Settings.KnockoutSoft=false;preset.Settings.HalftoneShape=(int)DtfDotShape.Hexagon;preset.Settings.HalftoneColorBoost=65;
         Field<ComboBox>(window,"_units").SelectedIndex=1;
         Call(window,"ApplyPreset",preset);
@@ -410,6 +441,9 @@ internal static partial class Program
         Check(Field<CheckBox>(window,"_halftone").IsChecked==true && Field<ComboBox>(window,"_screenMode").SelectedIndex==0 && !Field<bool>(window,"_automaticDot"),"Preset did not restore halftone mode");
         var captured=((DtfCorrectionPreset)Call(window,"CapturePreset")).ToOptions();
         Check(captured.HalftoneLpi==28 && captured.HalftoneAngle==-30 && captured.HalftoneDotMm==.75,"Preset loading overwrote manual point size");
+        Check(captured.HalftoneMinDotMm==.25 && captured.HalftoneHighlightCutoffPercent==5 &&
+            Field<Slider>(window,"_screenMinDotSlider").Value==.25 && Field<Slider>(window,"_screenHighlightsSlider").Value==5,
+            "Preset dust settings lost");
         Check(!captured.KnockoutSoft && captured.HalftoneShape==DtfDotShape.Hexagon && captured.HalftoneColorBoost==65,"Preset did not restore new preparation settings");
         Check(Field<Slider>(window,"_screenLpiSlider").Value==28 && Field<Slider>(window,"_screenBoostSlider").Value==65,"Preset did not synchronize sliders");
         Check(captured.RadiusMm==original.Settings.RadiusMm && captured.ExpansionMm==original.Settings.ExpansionMm,"Preset physical outline dimensions changed");

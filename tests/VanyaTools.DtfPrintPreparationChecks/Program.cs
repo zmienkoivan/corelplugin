@@ -24,7 +24,7 @@ internal static class Program
     { var value = new byte[4]; value[Order[0]] = c; value[Order[1]] = m; value[Order[2]] = y; value[Order[3]] = k; return value; }
     private static int Main()
     {
-        try { Knockout(); SoftKnockout(); NegativeTolerance(); Islands(); Resample(); Models(); Boost(); Modes(); Shapes(); Millimeters(); Phase(); Combined(); ProtectionMasks(); Validation();
+        try { Knockout(); SoftKnockout(); NegativeTolerance(); Islands(); Resample(); Models(); Boost(); Modes(); Shapes(); Millimeters(); DustCutoffs(); Phase(); Combined(); ProtectionMasks(); Validation();
             Console.WriteLine("DTF print preparation checks passed: " + _checks + ". Synthetic planes only; no Corel or customer images."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
@@ -298,6 +298,58 @@ internal static class Program
         double small = Coverage(data); options.DotDiameterMm = .8;
         Check(Coverage(Screen(Solid(300 * 150,255),300,150,2540,1270,options)) > small * 3, "Manual dot diameter has no effect");
     }
+    private static void DustCutoffs()
+    {
+        const int w=240, h=120;
+        var prep = new DtfPrintPreparationOptions { Halftone=true, FrequencyLpi=25.4, AngleDegrees=0 };
+        foreach (bool alphaOnly in new[] {true,false})
+        foreach (DtfDotShape shape in Enum.GetValues(typeof(DtfDotShape)))
+        {
+            prep.AlphaOnly=alphaOnly; prep.Shape=shape;
+            prep.HighlightCutoffPercent=0;
+            var before=Screen(Solid(w*h,51),w,h,508,254,prep);
+            prep.HighlightCutoffPercent=20;
+            Check(before.Any(a=>a!=0) && before.SequenceEqual(Screen(Solid(w*h,51),w,h,508,254,prep)),
+                "Exact cutoff changed dot coverage or phase for "+shape);
+            Check(Screen(Solid(w*h,50),w,h,508,254,prep).All(a=>a==0),"Weak highlights survived for "+shape);
+        }
+        prep.Shape=DtfDotShape.Circle; prep.AutoDot=false; prep.DotDiameterMm=.6;
+        prep.HighlightCutoffPercent=0; prep.MinDotMm=.3;
+        // Below 25% the calibrated round dot diameter is less than 0.3 mm.
+        foreach (double dpi in new[]{254d,508,1200})
+        {
+            Check(Screen(Solid(w*h,63),w,h,dpi,508,prep).All(a=>a==0),"Physical minimum failed at "+dpi);
+            Check(Screen(Solid(w*h,64),w,h,dpi,508,prep).Any(a=>a!=0),"Dot above the physical minimum lost at "+dpi);
+        }
+        prep.MinDotMm=.6;
+        Check(Screen(Solid(w*h,255),w,h,508,254,prep).Any(a=>a!=0),"Dot exactly at minimum was removed");
+        prep.AlphaOnly=true; prep.MinDotMm=.25; prep.HighlightCutoffPercent=5;
+        prep.OriginXmm=prep.OriginYmm=-.05;
+        var dots=IslandImage(41,21);
+        const int masked=10*41+30;
+        dots.Alpha[0]=255; dots.Alpha[10]=192; dots.Alpha[20]=12; dots.Alpha[masked]=9;
+        Rect(dots,19,9,3,3);
+        var opt=new NativeRasterFilterOptions { PrintPreparation=prep, HalftoneMask=new RasterProtectionMask(new[]{
+            new RasterMaskShape(RasterMaskTool.Rectangle,new[]{new RasterMaskPoint(2.95,.95),new RasterMaskPoint(3.2,1.3)},0)}) };
+        var result=NativeRasterFilters.Process(dots,opt).Buffer;
+        Check(result.Alpha[0]==255 && result.Alpha[10]==0 && result.Alpha[20]==0 && result.Alpha[masked]==9,
+            "Clipped fragments, original solids or protected highlights processed incorrectly");
+        Check(result.Alpha[10*41+20]==255 && dots.Alpha[10]==192 && dots.Alpha[20]==12,"Source mutation or full-size island lost");
+        prep.CutEdges=4;
+        Check(NativeRasterFilters.Process(dots,opt).Buffer.Alpha[10]==255,"Detail crop changed a dot at its artificial edge");
+        prep.CutEdges=0; prep.RemoveSmall=true; prep.RemoveBelowMm=.15;
+        Rect(dots,4,0,2,2);
+        result=NativeRasterFilters.Process(dots,opt).Buffer;
+        Check(result.Alpha[0]==0 && result.Alpha[4]==255 && result.Alpha[10]==0,"Explicit island and printed dot thresholds collided");
+        var bgra=new byte[]{20,30,40,12,20,30,40,255};
+        DtfPrintPreparation.Halftone(bgra,4,3,2,1,254,254,prep,CancellationToken.None);
+        Check(bgra.SequenceEqual(new byte[]{20,30,40,0,20,30,40,255}),"Preview lost colour or opaque detail");
+        foreach(double mm in new[]{-.01, .61, 2.01, double.NaN, double.PositiveInfinity})
+        { var invalid=prep.Copy(); invalid.MinDotMm=mm; Reject<ArgumentException>(()=>invalid.Validate()); }
+        foreach(int percent in new[]{-1,101})
+        { var invalid=prep.Copy(); invalid.HighlightCutoffPercent=percent; Reject<ArgumentException>(()=>invalid.Validate()); }
+    }
+
     private static void Phase()
     {
         const int w=450,h=280,x=73,y=41,cw=201,ch=127; const double dx=400,dy=300;

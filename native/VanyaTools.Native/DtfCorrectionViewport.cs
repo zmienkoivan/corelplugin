@@ -91,8 +91,7 @@ namespace VanyaTools.Native
             if (!ReadOptions(out DtfCorrectionOptions options)) return;
             ThinAuditOptions thin = _thinEnabled.IsChecked == true ? ThinOptions() : null;
             double guardMm = options.Outline ? options.RadiusMm + options.ExpansionMm : 0;
-            if(options.Halftone && (options.HalftoneRemoveSmall || options.HalftoneGrowSmall))
-                guardMm=Math.Max(guardMm,2*Math.Max(options.HalftoneRemoveSmall?options.HalftoneRemoveMm:0,options.HalftoneGrowSmall?options.HalftoneGrowMm:0));
+            guardMm = Math.Max(guardMm, 2 * options.CleanupMm);
             if (thin != null) guardMm = Math.Max(guardMm, 2 * Math.Max(thin.DotMm, thin.SafeMm + .2));
             var plan = CorrectionViewportPlan.Create(_originalPixels.Width, _originalPixels.Height, _previewScene, visible,
                 CurrentZoom(), options.SmoothStairs ? options.StairsScale : 1,

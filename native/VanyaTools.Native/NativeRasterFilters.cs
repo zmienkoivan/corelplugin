@@ -51,7 +51,7 @@ namespace VanyaTools.Native
             cancellation.ThrowIfCancellationRequested();
             options.PrintPreparation?.Validate();
             bool screen=options.PrintPreparation?.Halftone==true;
-            bool cleanup=screen && (options.PrintPreparation.RemoveSmall || options.PrintPreparation.GrowSmall);
+            bool cleanup=screen && (options.PrintPreparation.RemovalMm > 0 || options.PrintPreparation.GrowSmall);
             var resample = options.Resample300 ? DtfResamplePlan.Create(source.Width,source.Height,source.DpiX,source.DpiY,options.MaximumOutputPixels) : null;
             NativeRasterBuffer current;
             if(resample?.Needed==true) {
@@ -82,12 +82,17 @@ namespace VanyaTools.Native
             {
                 if (options.WhitenNearWhite) WhitenConfigured(current, options, cancellation, Mask(options.WhiteMask));
                 var halftoneMask = Mask(options.HalftoneMask);
+                var prep = options.PrintPreparation;
+                // In alpha-only mode the minimum applies to generated dots,
+                // including clipped fragments, but not to existing solid artwork.
+                var solid = prep.AlphaOnly && prep.MinDotMm > (prep.RemoveSmall ? prep.RemoveBelowMm : 0)
+                    ? new BitArray(current.Alpha.Length) : null;
                 DtfPrintPreparation.Boost(current.Colors, current.Channels, current.Mode, current.CmykOrder,
                     current.Alpha, 1, 0, current.Width, current.Height, options.PrintPreparation, cancellation, halftoneMask);
                 DtfPrintPreparation.Halftone(current.Alpha, 1, 0, current.Width, current.Height, current.DpiX, current.DpiY,
-                    options.PrintPreparation.Offset(-offsetX, -offsetY), cancellation, halftoneMask);
+                    prep.Offset(-offsetX, -offsetY), cancellation, halftoneMask, solid);
                 if(cleanup) {
-                    var cleaned=DtfIslandCleanup.Process(current,options.PrintPreparation,options.OutlineColor,options.MaximumOutputPixels,cancellation,halftoneMask);
+                    var cleaned=DtfIslandCleanup.Process(current,prep,options.OutlineColor,options.MaximumOutputPixels,cancellation,halftoneMask,solid);
                     current=cleaned.Buffer;offsetX+=cleaned.OffsetMm.Item1;offsetY+=cleaned.OffsetMm.Item2;
                 }
             }

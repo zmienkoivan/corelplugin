@@ -13,6 +13,10 @@ namespace VanyaTools.Native
         internal bool SoftKnockout;
         internal bool RemoveSmall, GrowSmall;
         internal double RemoveBelowMm = .3, GrowToMm = .5;
+        internal int HighlightCutoffPercent;
+        internal double MinDotMm;
+        internal const double MaxMinDotMm = 2;
+        internal double RemovalMm => Math.Max(MinDotMm, RemoveSmall ? RemoveBelowMm : 0);
         internal int CutEdges;
         internal DtfDotShape Shape;
         internal int ColorBoost;
@@ -36,6 +40,11 @@ namespace VanyaTools.Native
                 !Enum.IsDefined(typeof(DtfDotShape), Shape) || ColorBoost < 0 || ColorBoost > 100 ||
                 !Finite(OriginXmm) || !Finite(OriginYmm)))
                 throw new ArgumentException("Халфтонинг: растр 0,5–200 LPI, угол −180…180°, размер 0,01–250 мм, усиление 0–100%.");
+            if (Halftone && (HighlightCutoffPercent < 0 || HighlightCutoffPercent > 100 ||
+                !Finite(MinDotMm) || MinDotMm < 0 || MinDotMm > MaxMinDotMm))
+                throw new ArgumentException("Укажите порог светов от 0 до 100% и минимальную точку от 0 до 2 мм.");
+            if (Halftone && MinDotMm > 0 && MinDotMm > EffectiveDotMm + 1e-9)
+                throw new ArgumentException($"Минимальная точка больше максимальной ({EffectiveDotMm:0.###} мм). Уменьшите минимум или измените растр.");
         }
         private static bool Finite(double value) => !Double.IsNaN(value) && !Double.IsInfinity(value);
     }
@@ -144,7 +153,8 @@ namespace VanyaTools.Native
         }
 
         internal static void Halftone(byte[] alpha, int alphaStride, int alphaOffset, int width, int height,
-            double dpiX, double dpiY, DtfPrintPreparationOptions options, CancellationToken cancellation, BitArray protection = null)
+            double dpiX, double dpiY, DtfPrintPreparationOptions options, CancellationToken cancellation,
+            BitArray protection = null, BitArray originalSolid = null)
         {
             if (options == null || !options.Halftone) return;
             options.Validate(); cancellation.ThrowIfCancellationRequested();
@@ -158,8 +168,15 @@ namespace VanyaTools.Native
             double maximum = Math.Pow(options.EffectiveDotMm / (2 * pitch), 2);
             double coverage = samples == null ? CircleCoverage(Math.Sqrt(maximum)) : DtfDotGeometry.Coverage(samples, maximum);
             var radiusSquared = new double[256];
-            for (int a = 1; a < 256; a++) radiusSquared[a] = samples == null ? RadiusSquared(coverage * a / 255) :
-                Math.Min(maximum, DtfDotGeometry.Quantile(samples, coverage * a / 255));
+            // Calibrate the cutoffs once per tone. Never rescale the surviving
+            // tones or turn a sub-minimum dot into a printable centre pixel.
+            double minimum = Math.Pow(options.MinDotMm / (2 * pitch), 2);
+            for (int a = 1; a < 256; a++)
+            {
+                double area = coverage * a / 255;
+                double r2 = samples == null ? RadiusSquared(area) : Math.Min(maximum, DtfDotGeometry.Quantile(samples, area));
+                radiusSquared[a] = a * 100 < options.HighlightCutoffPercent * 255 || r2 + 1e-12 < minimum ? -1 : r2;
+            }
             for (int y = 0; y < height; y++)
             {
                 if ((y & 15) == 0) cancellation.ThrowIfCancellationRequested();
@@ -169,7 +186,13 @@ namespace VanyaTools.Native
                     if ((x & 8191) == 0) cancellation.ThrowIfCancellationRequested();
                     int pixel = y * width + x;
                     int i = pixel * alphaStride + alphaOffset, a = alpha[i];
-                    if (a == 0 || options.AlphaOnly && a == 255 || protection?[pixel] == true) continue;
+                    if (a == 0 || protection?[pixel] == true) continue;
+                    if (options.AlphaOnly && a == 255)
+                    {
+                        if (originalSolid != null) originalSolid[pixel] = true;
+                        continue;
+                    }
+                    if (radiusSquared[a] < 0) { alpha[i] = 0; continue; }
                     double px = options.OriginXmm + (x + .5) * dx;
                     double u = (px * cos + py * sin) / pitch, v = (-px * sin + py * cos) / pitch;
                     u -= Math.Floor(u + .5); v -= Math.Floor(v + .5);

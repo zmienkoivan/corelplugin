@@ -15,7 +15,11 @@ namespace VanyaTools.Native
         internal bool HalftoneRemoveSmall, HalftoneGrowSmall;
         internal double HalftoneRemoveMm=.3, HalftoneGrowMm=.5;
         internal int CleanupCutEdges;
-        internal bool NeedsGeometry => Outline || SmoothStairs || Halftone && (HalftoneRemoveSmall || HalftoneGrowSmall);
+        internal int HalftoneHighlightCutoffPercent;
+        internal double HalftoneMinDotMm;
+        internal double CleanupMm => !Halftone ? 0 : System.Math.Max(HalftoneMinDotMm,
+            System.Math.Max(HalftoneRemoveSmall ? HalftoneRemoveMm : 0, HalftoneGrowSmall ? HalftoneGrowMm : 0));
+        internal bool NeedsGeometry => Outline || SmoothStairs || CleanupMm > 0;
         internal DtfDotShape HalftoneShape;
         internal int HalftoneColorBoost = 25;
         internal Color KnockoutColor = Colors.Black;
@@ -30,6 +34,7 @@ namespace VanyaTools.Native
             Knockout = Knockout, Red = KnockoutColor.R, Green = KnockoutColor.G, Blue = KnockoutColor.B,
             Tolerance = KnockoutTolerance, Halftone = Halftone, AlphaOnly = HalftoneAlphaOnly,
             SoftKnockout = KnockoutSoft, Shape = HalftoneShape, ColorBoost = HalftoneColorBoost,
+            HighlightCutoffPercent = HalftoneHighlightCutoffPercent, MinDotMm = HalftoneMinDotMm,
             RemoveSmall=HalftoneRemoveSmall, GrowSmall=HalftoneGrowSmall, RemoveBelowMm=HalftoneRemoveMm, GrowToMm=HalftoneGrowMm, CutEdges=CleanupCutEdges,
             AutoDot = HalftoneAutoDot, FrequencyLpi = HalftoneLpi, AngleDegrees = HalftoneAngle,
             DotDiameterMm = HalftoneDotMm, OriginXmm = GridOriginXmm + offsetX, OriginYmm = GridOriginYmm + offsetY };

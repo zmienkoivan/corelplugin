@@ -12,17 +12,24 @@ namespace VanyaTools.Native
     {
         private struct Span { internal int Left,Right,Y; internal Span(int l,int r,int y){Left=l;Right=r;Y=y;} }
         internal static NativeRasterFilterResult Process(NativeRasterBuffer source,DtfPrintPreparationOptions options,
-            byte[] fill,int maximumPixels,CancellationToken cancel,BitArray protection=null)
+            byte[] fill,int maximumPixels,CancellationToken cancel,BitArray protection=null,BitArray originalSolid=null)
         {
             options.Validate();cancel.ThrowIfCancellationRequested();
             int w=source.Width,h=source.Height;double dx=25.4/source.DpiX,dy=25.4/source.DpiY;
-            double maximum=Math.Max(options.RemoveSmall?options.RemoveBelowMm:0,options.GrowSmall?options.GrowToMm:0);
+            double maximum=Math.Max(options.RemovalMm,options.GrowSmall?options.GrowToMm:0);
             if(maximum/dx>1024 || maximum/dy>1024)
                 throw new InvalidOperationException("Порог мелких элементов слишком велик для этого DPI. Уменьшите порог или разрешение.");
             if(fill!=null && fill.Length!=source.Channels)throw new ArgumentException("Цвет обводки не соответствует модели растра.");
             if(fill==null) {fill=new byte[source.Channels];if(source.Mode!=5)for(int c=0;c<fill.Length;c++)fill[c]=255;}
-            if(options.RemoveSmall) Visit(source.Alpha,w,h,dx,dy,options.RemoveBelowMm,options.CutEdges,cancel,protection,
-                (points,l,r,t,b)=>{foreach(int p in points)source.Alpha[p]=0;});
+            // One walk for both thresholds. Explicit island removal also
+            // applies to original solids, up to its own independent threshold.
+            if (options.RemovalMm > Math.Max(dx,dy))
+                Visit(source.Alpha,w,h,dx,dy,options.RemovalMm,options.CutEdges,cancel,protection,(points,l,r,t,b) => {
+                    if (originalSolid != null && (!options.RemoveSmall ||
+                        Math.Max((r-l+1)*dx,(b-t+1)*dy) >= options.RemoveBelowMm-1e-9))
+                        foreach (int p in points) if (originalSolid[p]) return;
+                    foreach (int p in points) source.Alpha[p] = 0;
+                });
             NativeRasterBuffer output=source;int padX=0,padY=0;
             if(options.GrowSmall) Visit(source.Alpha,w,h,dx,dy,options.GrowToMm,options.CutEdges,cancel,protection,(points,l,r,t,b)=> {
                 if(ReferenceEquals(output,source)) {

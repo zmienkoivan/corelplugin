@@ -30,8 +30,17 @@ internal static class Program
             Check(result.Knockout && result.KnockoutColor==source.KnockoutColor && result.KnockoutTolerance==17,"Knockout lost");
             Check(result.Halftone && !result.HalftoneAlphaOnly && !result.HalftoneAutoDot && result.HalftoneLpi==32 && result.HalftoneAngle==-22.5 && result.HalftoneDotMm==.7,"Halftone lost");
             var extended=Fixture();extended.KnockoutSoft=true;extended.HalftoneShape=DtfDotShape.Star;extended.HalftoneColorBoost=43;
+            extended.HalftoneMinDotMm=.25;extended.HalftoneHighlightCutoffPercent=5;
             DtfCorrectionPreset.Save(path,DtfCorrectionPreset.FromOptions(extended));var loaded=DtfCorrectionPreset.Load(path).ToOptions();
             Check(loaded.KnockoutSoft && loaded.HalftoneShape==DtfDotShape.Star && loaded.HalftoneColorBoost==43,"New preset fields lost");
+            Check(loaded.Preparation().MinDotMm==.25 && loaded.Preparation().HighlightCutoffPercent==5,"Dust filters lost");
+            var oldScreen=DtfCorrectionPreset.FromOptions(extended);
+            for(int version=1;version<=3;version++)
+            {
+                oldScreen.Version=version;
+                var previousScreen=oldScreen.ToOptions().Preparation();
+                Check(previousScreen.MinDotMm==0 && previousScreen.HighlightCutoffPercent==0,"Old preset enabled new filters");
+            }
             var cleanup=Fixture();cleanup.KnockoutTolerance=-70;cleanup.HalftoneRemoveSmall=true;cleanup.HalftoneGrowSmall=true;cleanup.HalftoneRemoveMm=.25;cleanup.HalftoneGrowMm=.65;
             DtfCorrectionPreset.Save(path,DtfCorrectionPreset.FromOptions(cleanup));var restored=DtfCorrectionPreset.Load(path).ToOptions();
             Check(restored.KnockoutTolerance==-70 && restored.HalftoneRemoveSmall && restored.HalftoneGrowSmall && restored.HalftoneRemoveMm==.25 && restored.HalftoneGrowMm==.65,"Negative tolerance or cleanup preset lost");
@@ -60,6 +69,8 @@ internal static class Program
                 p=>p.Settings.KnockoutTolerance=-256,p=>p.Settings.HalftoneLpi=0,p=>p.Settings.HalftoneAngle=181,
                 p=>p.Settings.HalftoneRemoveMm=0,p=>p.Settings.HalftoneGrowMm=6,
                 p=>p.Settings.HalftoneShape=99,p=>p.Settings.HalftoneColorBoost=101,
+                p=>p.Settings.HalftoneMinDotMm=.71,p=>p.Settings.HalftoneMinDotMm=-.1,
+                p=>p.Settings.HalftoneHighlightCutoffPercent=101,p=>p.Settings.HalftoneHighlightCutoffPercent=-1,
                 p=>p.Settings.HalftoneDotMm=0,p=>p.Settings.ExpansionMm=Double.PositiveInfinity })
             { var p=DtfCorrectionPreset.FromOptions(source);change(p);Reject(()=>p.ToOptions()); }
             foreach(string text in new[]{"{","null","{}","{\"Format\":\"VanyaTools.Correction\",\"Version\":1}",new string('x',65537)})

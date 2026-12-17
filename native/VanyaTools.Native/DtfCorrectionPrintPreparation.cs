@@ -13,13 +13,17 @@ namespace VanyaTools.Native
     {
         private CheckBox _knockout, _knockoutSoft, _halftone;
         private TextBox _knockoutHex, _screenLpi, _screenAngle, _screenDot, _screenBoost;
+        private TextBox _screenHighlights, _screenMinDot;
+        private Slider _screenHighlightsSlider, _screenMinDotSlider;
+        private Button _screenDust, _screenResetCutoffs;
+        private TextBlock _screenAlphaWarning;
         private Slider _knockoutTolerance, _screenLpiSlider, _screenAngleSlider, _screenDotSlider, _screenBoostSlider;
         private TextBlock _knockoutValue, _screenMetrics;
         private Button _knockoutSwatch, _screenAuto;
         private ToggleButton _knockoutPick;
         private ComboBox _screenMode, _screenShape;
         private bool _preparationSync, _automaticDot;
-        private Action<double> _screenDotMaximum;
+        private Action<double> _screenDotMaximum, _screenMinDotMaximum;
 
         private void CreateKnockoutControls(StackPanel controls)
         {
@@ -80,7 +84,11 @@ namespace VanyaTools.Native
             _halftone = Check("Халфтонинг", Options.Halftone);
             var body = new StackPanel { Margin = new Thickness(3, 4, 0, 4) };
             _screenMetrics=Text("",10);
-            var help=new StackPanel();help.Children.Add(Text("По альфе — плотные участки остаются сплошными; «Весь принт» — сетка также на плотных участках. Для работы по альфе отключите удаление полупрозрачности. Колорбуст усиливает насыщенность и контраст. Обводка точек — плотная, без размытия; поле сглаживания при растре не применяется.",10));help.Children.Add(_screenMetrics);
+            var help = new StackPanel();
+            help.Children.Add(Text("«По альфе» сохраняет сплошные участки. «Всё изображение» наносит сетку и на них. Для полутонов отключите удаление полупрозрачности.", 10));
+            help.Children.Add(Text("Порог светов отсеивает слабую непрозрачность. Минимум точки отсекает мелкие точки и отдельные обрывки до обводки. Ноль отключает соответствующий фильтр. Для оценки смотрите точный фрагмент.", 10));
+            help.Children.Add(Text("Колорбуст усиливает насыщенность и контраст. Обводка точек остаётся плотной, без размытия.", 10));
+            help.Children.Add(_screenMetrics);
             var section = new Expander { Header = WithHelp(_halftone,help), Content = body, IsExpanded = Options.Halftone, Margin = new Thickness(0, 7, 0, 0) };
             _screenMode = Combo(new[] { "По альфе", "Всё изображение" }); _screenMode.SelectedIndex = Options.HalftoneAlphaOnly ? 0 : 1;
             _screenMode.ToolTip = "По альфе: плотные участки сохраняются. Всё изображение: сетка также на плотных участках; доступен колорбуст.";
@@ -98,7 +106,38 @@ namespace VanyaTools.Native
             System.Windows.Automation.AutomationProperties.SetName(_screenDot, "Максимальный диаметр точки");
             _screenAuto = new Button { Content = "Авто", MinHeight = 27, Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(4, 0, 0, 0),
                 ToolTip = "Авторазмер: сохраняет покрытие альфы; в режиме всего изображения оставляет промежутки между точками. Ручной ввод задаёт максимальный диаметр." };
-            _screenDotSlider = ScreenSlider(body, "Размер, мм", _screenDot, .01, 250, .01, _screenAuto);
+            _screenDotSlider = ScreenSlider(body, "Макс. Ø, мм", _screenDot, .01, 250, .01, _screenAuto);
+            _screenMinDot = Field(DtfOutlineUnits.Format(Options.HalftoneMinDotMm));
+            _screenMinDotSlider = ScreenSlider(body, "Мин. точка, мм", _screenMinDot, 0, DtfPrintPreparationOptions.MaxMinDotMm, .01);
+            _screenMinDot.ToolTip = _screenMinDotSlider.ToolTip =
+                "Точки мельче минимума удаляются. На краях рисунка также убираются отдельные фрагменты меньше этого размера. 0 отключает фильтр.";
+            _screenHighlights = Field(Options.HalftoneHighlightCutoffPercent.ToString());
+            _screenHighlightsSlider = ScreenSlider(body, "Порог светов, %", _screenHighlights, 0, 100, 1);
+            _screenHighlights.ToolTip = _screenHighlightsSlider.ToolTip =
+                "При 5% участки с непрозрачностью ниже 5% станут прозрачными. Плотный белый сохраняется. 0 отключает порог.";
+            _screenDust = Button("Убрать пыль", (_, __) => {
+                double limit = _screenMinDotSlider.Maximum;
+                if (DtfOutlineUnits.TryNumber(_screenLpi.Text, out double lpi) && lpi > 0)
+                    limit = Math.Min(limit, 25.4 / lpi);
+                double size = Math.Floor(Math.Min(.25, limit / 2) * 100 + 1e-9) / 100;
+                _screenHighlights.Text = "5";
+                _screenMinDot.Text = DtfOutlineUnits.Format(Math.Max(.01, size));
+            });
+            _screenDust.ToolTip = "Порог 5% и минимум 0,25 мм. На мелкой сетке минимум уменьшается с учётом шага и максимального размера точки.";
+            _screenResetCutoffs = Button("Сброс порогов", (_, __) => {
+                _screenHighlights.Text = "0";
+                _screenMinDot.Text = "0";
+            });
+            var actions = new UniformGrid { Columns = 2, Margin = new Thickness(0, 3, 0, 2) };
+            foreach (var action in new[] { _screenDust, _screenResetCutoffs })
+            {
+                action.FontSize = 11;
+                action.Padding = new Thickness(2);
+                actions.Children.Add(action);
+            }
+            body.Children.Add(actions);
+            _screenAlphaWarning = Text("Для работы с полутонами отключите удаление полупрозрачности выше.", 11);
+            body.Children.Add(_screenAlphaWarning);
             _screenBoost = Field(Options.HalftoneColorBoost.ToString(CultureInfo.CurrentCulture));
             _screenBoostSlider = ScreenSlider(body, "Колорбуст, %", _screenBoost, 0, 100, 1);
             _screenBoostSlider.ToolTip = "Насыщенность и контраст в режиме «Всё изображение». 0% — исходные цвета. Потерю площади точек полностью не компенсирует.";
@@ -109,7 +148,9 @@ namespace VanyaTools.Native
             _screenShape.SelectionChanged += (_, __) => { UpdateAutomaticDot(); QueuePreview(); };
             _screenLpi.TextChanged += (_, __) => { UpdateAutomaticDot(); QueuePreview(); };
             _screenAngle.TextChanged += (_, __) => QueuePreview();
-            _screenDot.TextChanged += (_, __) => { if (!_preparationSync) { _automaticDot = false; _screenAuto.Content = "Авто"; QueuePreview(); } };
+            _screenDot.TextChanged += (_, __) => { if (!_preparationSync) { _automaticDot = false; _screenAuto.Content = "Авто"; UpdateMinimumLimit(); QueuePreview(); } };
+            _screenHighlights.TextChanged += (_, __) => QueuePreview();
+            _screenMinDot.TextChanged += (_, __) => QueuePreview();
             _screenAuto.Click += (_, __) => { _automaticDot = true; UpdateAutomaticDot(); QueuePreview(); };
             _screenBoost.TextChanged += (_, __) => QueuePreview();
         }
@@ -124,18 +165,22 @@ namespace VanyaTools.Native
             row.Children.Add(new TextBlock { Text=label, FontSize=11, VerticalAlignment=VerticalAlignment.Center });
             field.Width=48;field.FontSize=11;field.MinHeight=24;Grid.SetColumn(field,2);row.Children.Add(field);
             if(extra!=null) {Grid.SetColumn(extra,3);row.Children.Add(extra);}body.Children.Add(row);
-            var slider = new Slider { Minimum=minimum, Maximum=maximum, TickFrequency=step, IsSnapToTickEnabled=true, Margin=new Thickness(0,1,0,3) };
+            var slider = new Slider { Minimum=minimum, Maximum=maximum, TickFrequency=step, SmallChange=step, IsSnapToTickEnabled=true, Margin=new Thickness(0,1,0,3) };
             System.Windows.Automation.AutomationProperties.SetName(slider,label);
+            if (String.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(field)))
+                System.Windows.Automation.AutomationProperties.SetName(field,label);
             bool syncing=false;
             bool Parse(out double value) => Double.TryParse((field.Text??"").Trim().Replace(',','.'),NumberStyles.Float,CultureInfo.InvariantCulture,out value) && !Double.IsNaN(value) && !Double.IsInfinity(value);
             if(Parse(out double initial)) slider.Value=Math.Max(minimum,Math.Min(maximum,initial));
             field.TextChanged += (_,__) => { if(syncing)return; if(Parse(out double value)) { syncing=true;slider.Value=Math.Max(minimum,Math.Min(maximum,value));syncing=false; } };
             slider.ValueChanged += (_,__) => { if(syncing)return; syncing=true;field.Text=slider.Value.ToString("0.###",CultureInfo.CurrentCulture);syncing=false; };
-            if(extra!=null) _screenDotMaximum = value => {
+            void SetMaximum(double value) {
                 syncing=true; slider.Maximum=value;
                 if(Parse(out double number)) slider.Value=Math.Max(slider.Minimum,Math.Min(slider.Maximum,number));
                 syncing=false;
-            };
+            }
+            if (field == _screenDot) _screenDotMaximum = SetMaximum;
+            if (field == _screenMinDot) _screenMinDotMaximum = SetMaximum;
             Grid.SetColumn(slider,1);slider.Margin=new Thickness(5,0,5,0);row.Children.Add(slider);return slider;
         }
 
@@ -143,10 +188,19 @@ namespace VanyaTools.Native
         {
             if (_preparationSync || _screenDot == null || !DtfOutlineUnits.TryNumber(_screenLpi.Text, out double lpi) || lpi < .5 || lpi > 200) return;
             _screenDotMaximum?.Invoke(Math.Min(250, Math.Max(.02,25.4/lpi*DtfDotGeometry.CoverDiameter((DtfDotShape)Math.Max(0,_screenShape.SelectedIndex)))));
-            if(!_automaticDot) return;
-            _preparationSync = true;
-            _screenDot.Text = DtfOutlineUnits.Format(25.4 / lpi * (_screenMode.SelectedIndex == 0 ? DtfDotGeometry.CoverDiameter((DtfDotShape)Math.Max(0,_screenShape.SelectedIndex)) : .75));
-            _screenAuto.Content = "Авто ✓"; _preparationSync = false;
+            if (_automaticDot)
+            {
+                _preparationSync = true;
+                _screenDot.Text = DtfOutlineUnits.Format(25.4 / lpi * (_screenMode.SelectedIndex == 0 ? DtfDotGeometry.CoverDiameter((DtfDotShape)Math.Max(0,_screenShape.SelectedIndex)) : .75));
+                _screenAuto.Content = "Авто ✓"; _preparationSync = false;
+            }
+            UpdateMinimumLimit();
+        }
+
+        private void UpdateMinimumLimit()
+        {
+            if (DtfOutlineUnits.TryNumber(_screenDot.Text, out double max) && max >= .01)
+                _screenMinDotMaximum(Math.Floor(Math.Min(max, DtfPrintPreparationOptions.MaxMinDotMm) * 100 + 1e-9) / 100);
         }
 
         private bool ReadPrintPreparation(DtfCorrectionOptions options)
@@ -172,6 +226,18 @@ namespace VanyaTools.Native
             options.HalftoneLpi = lpiOk ? lpi : Options.HalftoneLpi;
             options.HalftoneAngle = angleOk ? angle : Options.HalftoneAngle;
             options.HalftoneDotMm = dotOk ? dot : Options.HalftoneDotMm;
+            if (!Int32.TryParse(_screenHighlights.Text, out int highlights) || highlights < 0 || highlights > 100)
+            {
+                if (options.Halftone) { ShowMessage("Порог светов должен быть от 0 до 100%.", true); return false; }
+                highlights = Options.HalftoneHighlightCutoffPercent;
+            }
+            if (!DtfOutlineUnits.TryNumber(_screenMinDot.Text, out double minimum) || minimum > DtfPrintPreparationOptions.MaxMinDotMm)
+            {
+                if (options.Halftone) { ShowMessage("Укажите минимальную точку от 0 до 2 мм.", true); return false; }
+                minimum = Options.HalftoneMinDotMm;
+            }
+            options.HalftoneHighlightCutoffPercent = highlights;
+            options.HalftoneMinDotMm = minimum;
             if (!Int32.TryParse(_screenBoost.Text,out int boost) || boost<0 || boost>100) {
                 if(options.Halftone && !options.HalftoneAlphaOnly) {ShowMessage("Колорбуст: 0–100%.",true);return false;} boost=Options.HalftoneColorBoost;
             }
@@ -194,6 +260,9 @@ namespace VanyaTools.Native
             _knockoutHex.IsEnabled = _knockoutTolerance.IsEnabled = _knockoutSwatch.IsEnabled = _knockoutPick.IsEnabled = _knockoutSoft.IsEnabled = knockout;
             _screenLpi.IsEnabled = _screenAngle.IsEnabled = _screenDot.IsEnabled = _screenMode.IsEnabled = _screenShape.IsEnabled = _screenAuto.IsEnabled = halftone;
             _screenLpiSlider.IsEnabled = _screenAngleSlider.IsEnabled = _screenDotSlider.IsEnabled = halftone;
+            _screenMinDot.IsEnabled = _screenMinDotSlider.IsEnabled = _screenHighlights.IsEnabled = _screenHighlightsSlider.IsEnabled = halftone;
+            _screenDust.IsEnabled = _screenResetCutoffs.IsEnabled = halftone;
+            _screenAlphaWarning.Visibility = halftone && _remove.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             _screenBoost.IsEnabled = _screenBoostSlider.IsEnabled = halftone && _screenMode.SelectedIndex == 1;
             if (!knockout) _knockoutPick.IsChecked = false;
         }
