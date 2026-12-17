@@ -161,6 +161,10 @@ jobs:
         shell: pwsh
         run: dotnet run --project tests/VanyaTools.RasterSpeedChecks/VanyaTools.RasterSpeedChecks.csproj --configuration Release
 
+      - name: Check approval watermarks and optional caption
+        shell: pwsh
+        run: dotnet run --project tests/VanyaTools.ApprovalCopyChecks/VanyaTools.ApprovalCopyChecks.csproj --configuration Release
+
       - name: Check Photoshop PNG export
         shell: pwsh
         run: dotnet run --project tests/VanyaTools.PhotoshopExportChecks/VanyaTools.PhotoshopExportChecks.csproj --configuration Release

@@ -302,11 +302,12 @@ namespace VanyaTools.Native
             var approvalButton = Button("Копировать согласование", (_, __) => approvalCopy.CopySelection());
             approvalButton.MinHeight = 27;
             approvalButton.Margin = new Thickness(0, 0, 3, 2);
-            approvalButton.ToolTip = "Крупное изображение выделения с красной подписью для согласования. Ctrl+Alt+C.";
+            approvalButton.ToolTip = "Скопировать выделение с диагональными полосами «Ель Мерч». Подпись снизу включается галочкой. Ctrl+Alt+C.";
             Grid.SetRow(approvalButton, 1);
             Grid.SetColumnSpan(approvalButton, 2);
             quickActions.Children.Add(approvalButton);
             rasterTools.Children.Add(quickActions);
+            rasterTools.Children.Add(approvalCopy.IncludeCaption);
             _trimMode = new ComboBox { ItemsSource = new[] { "Обрезка: прозрачные поля", "Обрезка: цвет угла ↖", "Обрезка: цвет угла ↘" },
                 SelectedIndex = 0, FontSize = 11, MinHeight = 27, Margin = new Thickness(0, 2, 0, 2),
                 ToolTip = "Для однотонного фона выберите цвет угла. Обрезаются внешние поля; фон внутри рисунка удаляется кнопкой «Удалить фон…»." };

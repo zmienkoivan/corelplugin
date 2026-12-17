@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -8,7 +7,6 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -25,17 +23,26 @@ namespace VanyaTools.Native
 
         private readonly Action<string, bool> _status;
         private readonly TextBox _caption;
+        private readonly string _settingsPath;
+        private string _savedCaption = DefaultCaption;
         private bool _busy;
 
         internal FrameworkElement SettingsView { get; }
+        internal CheckBox IncludeCaption { get; } = new CheckBox
+        {
+            Content = "Добавлять подпись согласования", IsChecked = true, FontSize = 11,
+            Margin = new Thickness(1, 2, 0, 5),
+            ToolTip = "Красный текст под картинкой. Меняется в разделе «Настройки → Подпись согласования». Диагональные полосы «Ель Мерч» остаются всегда."
+        };
 
         private static string SettingsPath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "VanyaTools", "approval-copy.json");
 
-        internal ApprovalCopyTool(Action<string, bool> status)
+        internal ApprovalCopyTool(Action<string, bool> status, string settingsPath = null)
         {
             _status = status;
+            _settingsPath = settingsPath ?? SettingsPath;
             var panel = new StackPanel { Margin = new Thickness(4, 9, 4, 5) };
             _caption = new TextBox { Text = DefaultCaption, AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap, MinHeight = 120,
@@ -51,6 +58,11 @@ namespace VanyaTools.Native
             panel.Children.Add(save);
             SettingsView = DockerSettings.Section("Подпись согласования", panel);
             LoadSettings();
+            IncludeCaption.Click += (_, __) =>
+            {
+                try { WriteSettings(_savedCaption); }
+                catch (Exception error) { _status("Не удалось запомнить выбор подписи. " + error.Message, true); }
+            };
         }
 
         internal async void CopySelection()
@@ -62,10 +74,7 @@ namespace VanyaTools.Native
             string path = null;
             try
             {
-                SaveSettings(false);
-                string caption = _caption.Text.Trim();
-                if (caption.Length == 0)
-                    throw new InvalidOperationException("Введите подпись согласования в настройках.");
+                string caption = CaptionForCopy();
                 path = AiSelectionCapture.Capture(5000, 16000000, true, false);
                 BitmapSource image;
                 using (var stream = File.OpenRead(path))
@@ -78,14 +87,15 @@ namespace VanyaTools.Native
                     loaded.Freeze();
                     image = loaded;
                 }
-                BitmapSource finished = AddCaption(image, caption);
+                BitmapSource finished = ApprovalImage.Render(image, caption);
                 for (int attempt = 0; ; attempt++)
                 {
                     try { Clipboard.SetImage(finished); break; }
                     catch (ExternalException) when (attempt < 2) { Thread.Sleep(80); }
                 }
                 _status("Визуализация " + finished.PixelWidth + " × " + finished.PixelHeight +
-                    " px с подписью скопирована. Вставьте её в Telegram через Ctrl+V.", false);
+                    " px с водяным знаком" + (caption == null ? "" : " и подписью") +
+                    " скопирована. Вставьте её через Ctrl+V.", false);
             }
             catch (Exception error)
             {
@@ -99,57 +109,42 @@ namespace VanyaTools.Native
             }
         }
 
-        private static BitmapSource AddCaption(BitmapSource image, string caption)
+        internal string CaptionForCopy()
         {
-            int width = Math.Max(1200, image.PixelWidth);
-            int height = image.PixelHeight;
-            double fontSize = Math.Max(20, Math.Min(90, width * 0.018));
-            double padding = Math.Max(18, fontSize * 0.7);
-            var text = new FormattedText(caption.ToUpper(CultureInfo.GetCultureInfo("ru-RU")),
-                CultureInfo.GetCultureInfo("ru-RU"), FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold,
-                    FontStretches.Normal), fontSize, Brushes.Red, 1.0)
-            {
-                MaxTextWidth = Math.Max(1, width - 2 * padding),
-                LineHeight = fontSize * 1.2
-            };
-            int outputHeight = checked(height + (int)Math.Ceiling(text.Height + 2 * padding));
-            var visual = new DrawingVisual();
-            using (DrawingContext drawing = visual.RenderOpen())
-            {
-                drawing.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, outputHeight));
-                drawing.DrawImage(image, new Rect((width - image.PixelWidth) / 2.0,
-                    0, image.PixelWidth, height));
-                drawing.DrawText(text, new Point(padding, height + padding));
-            }
-            var bitmap = new RenderTargetBitmap(width, outputHeight, 96, 96,
-                PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            return bitmap;
+            if (IncludeCaption.IsChecked != true) return null;
+            SaveSettings(false);
+            return _savedCaption;
         }
 
         private void SaveSettings(bool report)
         {
             string caption = _caption.Text.Trim();
             if (caption.Length == 0)
-                throw new InvalidOperationException("Подпись не может быть пустой.");
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
-            string json = new JavaScriptSerializer().Serialize(new Dictionary<string, string>
-                { ["caption"] = caption });
-            File.WriteAllText(SettingsPath, json, Encoding.UTF8);
+                throw new InvalidOperationException("Введите подпись в настройках или снимите галочку «Добавлять подпись согласования».");
+            if (report || caption != _savedCaption) WriteSettings(caption);
             if (report) _status("Подпись согласования сохранена.", false);
+        }
+
+        private void WriteSettings(string caption)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath));
+            string json = new JavaScriptSerializer().Serialize(new { caption, includeCaption = IncludeCaption.IsChecked == true });
+            File.WriteAllText(_settingsPath, json, Encoding.UTF8);
+            _savedCaption = caption;
         }
 
         private void LoadSettings()
         {
             try
             {
-                if (!File.Exists(SettingsPath)) return;
-                var settings = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(
-                    File.ReadAllText(SettingsPath, Encoding.UTF8));
-                if (settings != null && settings.TryGetValue("caption", out string caption) &&
-                    !String.IsNullOrWhiteSpace(caption)) _caption.Text = caption;
+                if (!File.Exists(_settingsPath)) return;
+                var settings = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    File.ReadAllText(_settingsPath, Encoding.UTF8));
+                if (settings == null) return;
+                if (settings.TryGetValue("caption", out var value) && value is string caption &&
+                    !String.IsNullOrWhiteSpace(caption)) _caption.Text = _savedCaption = caption;
+                if (settings.TryGetValue("includeCaption", out var enabled) && enabled is bool include)
+                    IncludeCaption.IsChecked = include;
             }
             catch (Exception error) { Log.Error("Could not load approval caption", error); }
         }
