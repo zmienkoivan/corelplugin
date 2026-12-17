@@ -150,9 +150,10 @@ internal static partial class Program
         Check(!Field<DtfCorrectionPixels>(blank,"After").HasVisiblePixels(CancellationToken.None),"Empty ROI failed or gained pixels");
         Check(!Directory.GetFiles(root,"detail-*.png").Any(),"Detail processor left temporary images");
     }
-    [STAThread] private static int Main()
+    [STAThread] private static int Main(string[] args)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        if(args.Length!=0)return PhotoProof(args);
         string root=Path.Combine(Path.GetTempPath(),"Vanya-CorrectionChecks-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
         string path=Path.Combine(root,"source.png"); var pixels=new byte[320*160*4];
         for(int y=15;y<145;y++) for(int x=158;x<=161;x++) { int p=(y*320+x)*4; pixels[p]=140;pixels[p+1]=120;pixels[p+2]=100;pixels[p+3]=255; }
@@ -161,6 +162,7 @@ internal static partial class Program
         try
         {
             MaskPreviewChecks();MaskEditorChecks(root);
+            PhotoChecks(root);
             RestorationChecks(root);
             window=new DtfCorrectionWindow(path,new DtfCorrectionOptions(),new DtfOutlineSettings(),Process,true,(_,__,___)=>throw new Exception("COM callback forbidden"));
             Check(Field<CheckBox>(window,"_thinEnabled").IsChecked==true,"Quick entry did not enable audit in shared window");

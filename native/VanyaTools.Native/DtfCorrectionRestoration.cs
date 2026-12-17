@@ -26,7 +26,8 @@ namespace VanyaTools.Native
         private readonly Border[] _restoreCards=new Border[5];
         private readonly TextBlock[] _restoreNotes=new TextBlock[5];
         private readonly Button[] _restoreActions=new Button[5];
-        private ComboBox _restoreSize,_restoreBackground;
+        private ComboBox _restoreSize,_restoreBackground,_restoreModel,_restoreFinish;
+        private CheckBox _restoreAlign;
         private TextBox _restoreText,_restoreNotesInput;
         private Button _restoreReview,_restoreLast;
         private TextBlock _restoreStatus,_restoreTimingStatus;
@@ -66,15 +67,39 @@ namespace VanyaTools.Native
             _restorationFields.Children.Add(hide);
             _restorationFields.Children.Add(WithHelp(Text("Восстановление принта",13,true),
                 "Каждый шаг работает с изображением внутри окна. В Corel вставляется только финальный принт. ИИ может ошибаться: сверяйте буквы, потёртости, символы и мелкие детали. Каждый запрос требует отдельного подтверждения. Локальные шаги работают без интернета. Обработка ИИ возвращает RGB; локальные операции сохраняют исходные каналы, когда они доступны."));
-            var ai=RestorationStep(0,"1 · Восстановить рисунок","Низкое разрешение → Nano Banana 2","Восстановить · ИИ",RestoreAiAsync);
+            _restorationFields.Children.Add(Button("Фото · выделить 4 угла…",async(_,__)=>await PreparePrintPhotoAsync()));
+            _restorationFields.Children.Add(Text("Без интернета · выровнять принт и отделить краску от тёмной ткани.",10));
+            var exportPrint=Button("Готовый принт · SVG и PNG…",(_,__)=>{
+                if(!RestorationAvailable)return;
+                try{new PrintPhotoVectorWindow(_originalPixels.Bitmap(),_restorationHost?.ImportVector){Owner=this}.ShowDialog();}
+                catch(Exception error){ShowMessage(error.GetBaseException().Message,true);}
+            });
+            var ai=RestorationStep(0,"1 · Восстановить рисунок","","Восстановить с надписями · ИИ",RestoreAiAsync);
+            ai.Children.Remove(_restoreActions[0]);
+            _restoreFinish=Combo(new[]{"Как на фото · сохранить износ","Чистый принт · без износа"});
+            _restoreFinish.SelectedIndex=PrintRestorationRequest.DefaultCleanPrint?1:0;
+            ai.Children.Add(_restoreFinish);
+            _restoreAlign=Check("Выровнять геометрию",PrintRestorationRequest.DefaultAlignGeometry);
+            _restoreAlign.ToolTip="Попросить ИИ выправить перспективу, наклон строк, колонки и оси эмблемы. Дуги и намеренный наклон букв сохраняются. Для точного кадрирования укажите четыре угла фото.";
+            ai.Children.Add(_restoreAlign);
+            _restoreModel=Combo(new[]{"Nano Banana 2","Nano Banana 2.1"});ai.Children.Add(_restoreModel);
             _restoreSize=Combo(new[]{"4K · крупнее","2K · быстрее"});ai.Children.Add(_restoreSize);
-            _restoreBackground=Combo(new[]{"Контрастный фон · авто","Ярко-розовый","Зелёный","Голубой","Оставить фон"});ai.Children.Add(_restoreBackground);
+            _restoreModel.SelectedIndex=PrintRestorationRequest.DefaultModel==PrintRestorationRequest.Model?0:1;
+            _restoreSize.SelectedIndex=PrintRestorationRequest.DefaultResolution=="2K"?1:0;
+            _restoreBackground=Combo(new[]{"Контрастный фон · авто","Ярко-розовый","Зелёный","Голубой","Оставить фон","Светлый принт · убрать чёрный"});ai.Children.Add(_restoreBackground);
+            ai.Children.Add(Text("ИИ сам копирует буквы и цифры. Для светлой краски на тёмной ткани выберите «убрать чёрный». Чёрные и тёмные детали тоже исчезнут.",10));
             _restoreText=Field("");_restoreText.AcceptsReturn=true;_restoreText.Height=48;_restoreText.TextWrapping=TextWrapping.Wrap;_restoreText.MaxLength=3000;
             _restoreNotesInput=Field("");_restoreNotesInput.AcceptsReturn=true;_restoreNotesInput.Height=48;_restoreNotesInput.TextWrapping=TextWrapping.Wrap;_restoreNotesInput.MaxLength=3000;
-            var details=new StackPanel();details.Children.Add(Labeled("Точный текст · необязательно",_restoreText));details.Children.Add(Labeled("Уточнение",_restoreNotesInput));
-            ai.Children.Add(new Expander{Header="Текст и уточнения",Content=details});
+            var details=new StackPanel();details.Children.Add(Labeled("Точный текст · необязательно",_restoreText));
+            details.Children.Add(RestorationPrompts.Picker(_restoreNotesInput));
+            _restoreNotesInput.Height=92;_restoreNotesInput.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+            _restoreText.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+            details.Children.Add(Labeled("Уточнение",_restoreNotesInput));
+            ai.Children.Add(new Expander{Header="Текст и заготовки",Content=details});
+            ai.Children.Add(_restoreActions[0]);
             _restoreReview=Button("Проверить готовый результат",async(_,__)=>await ReviewRestorationAsync());_restoreReview.Visibility=Visibility.Collapsed;ai.Children.Add(_restoreReview);
             _restoreLast=Button("Последний результат ИИ",async(_,__)=>await LoadLastRestorationAsync());ai.Children.Add(_restoreLast);
+            _restorationFields.Children.Add(exportPrint);
             RestorationStep(1,"2 · Обрезать поля","Рисунок целиком, с запасом 2 px","Обрезать поля",TrimRestorationAsync);
             var backgroundStep=RestorationStep(2,"3 · Удалить фон","Пипетка/палочка или нокаут","Фон…",RemoveRestorationBackgroundAsync);
             backgroundStep.Children.Remove(_restoreActions[2]);
@@ -116,7 +141,7 @@ namespace VanyaTools.Native
             _restorationBusy=true;_normalizing=true;_delay.Stop();_revision++;CancelDetail(true);
             _previewCancellation?.Cancel();_qualityCancellation?.Cancel();_qualityRevision++;_qualityChanging=true;_apply.IsEnabled=false;SetControlsEnabled(false);
             _restorationCancellation=new CancellationTokenSource();_restorationStage=stage;_restorationTiming=timing;_restorationElapsed.Restart();_restorationClock.Start();
-            _cancel.Content="Отменить";_restoreStatus.Text=timing==null?stage:"Nano Banana 2 · "+(_restoreSize.SelectedIndex==0?"4K":"2K");
+            _cancel.Content="Отменить";_restoreStatus.Text=timing==null?stage:_restoreModel.Text+" · "+(_restoreSize.SelectedIndex==0?"4K":"2K");
             _restorationFields.IsEnabled=false;_restoreReset.IsEnabled=false;_restoreProgress.Visibility=Visibility.Visible;UpdateRestorationProgress();
             foreach(var task in new[]{_previewTask,_detailTask,_qualityTask})if(task!=null)try{await task;}catch{}
             await Dispatcher.Yield(DispatcherPriority.Background);
@@ -133,6 +158,35 @@ namespace VanyaTools.Native
         {
             string folder=Path.Combine(Path.GetTempPath(),"Vanya-Restore-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);return Path.Combine(folder,name+".png");
         }
+        private async Task PreparePrintPhotoAsync()
+        {
+            if(!RestorationAvailable)return;
+            if(_maskEditor.HasArtwork){ShowMessage("Сначала завершите работу с защитными масками. Для нового кадра откройте мастер без масок.",true);return;}
+            try
+            {
+                var source=_originalPixels.Bitmap();
+                var dialog=new PrintPhotoWindow(source){Owner=this};
+                if(dialog.ShowDialog()!=true)return;
+                var corners=dialog.Corners;
+                int mode=dialog.InkMode,cutoff=dialog.Cutoff;
+                await BeginRestorationAsync("Выравниваю принт…");
+                var cancel=_restorationCancellation.Token;
+                string path=RestorationPath("photo");
+                await Task.Run(()=>{
+                    var result=PrintPhoto.Rectify(source,corners,cancel);
+                    if(mode!=0)result=PrintPhoto.Ink(result,cutoff,mode==2,cancel);
+                    PrintRestorationImages.Save(result,path);
+                },cancel);
+                await AdoptRestorationSourceAsync(path,0,0,cancel);
+                _restoreCropped=true;_restored=false;_restoreBackgroundDone=mode!=0;
+                _restoreBackgroundMethod=mode!=0?"Выделение краски":null;_restoreKey=null;_restoreKnockoutPending=false;
+                _restoreStatus.Text=mode==0?"Кадр выровнен. Проверьте текст и пропорции.":"Краска выделена. Можно применить в Corel без ИИ. Сверьте просветы, потёртости и цвета.";
+            }
+            catch(OperationCanceledException){}
+            catch(Exception error){if(!_closed)ShowMessage(error.GetBaseException().Message,true);}
+            finally{if(_restorationBusy)EndRestoration();}
+        }
+
         private async Task RestoreAiAsync()
         {
             if(!RestorationAvailable || _restorationHost?.Generate==null)return;
@@ -142,8 +196,11 @@ namespace VanyaTools.Native
                 _restorationHost.Validate?.Invoke();
                 var input=_originalPixels.Bitmap();Color? key=_restoreBackground.SelectedIndex==4?(Color?)null:
                     _restoreBackground.SelectedIndex==1?Colors.Magenta:_restoreBackground.SelectedIndex==2?Colors.Lime:
-                    _restoreBackground.SelectedIndex==3?Colors.Cyan:PrintRestorationImages.KeyColor(input);
+                    _restoreBackground.SelectedIndex==3?Colors.Cyan:_restoreBackground.SelectedIndex==5?Colors.Black:PrintRestorationImages.KeyColor(input);
                 var request=new PrintRestorationRequest{SourcePath=RestorationPath("reference"),Resolution=_restoreSize.SelectedIndex==0?"4K":"2K",KeyColor=key,
+                    ModelId=_restoreModel.SelectedIndex==1?PrintRestorationRequest.DefaultModel:PrintRestorationRequest.Model,
+                    CleanPrint=_restoreFinish.SelectedIndex==1,
+                    AlignGeometry=_restoreAlign.IsChecked==true,
                     ExactText=_restoreText.Text,Notes=_restoreNotesInput.Text,WidthMm=_originalPixels.Width*25.4/_originalPixels.DpiX,HeightMm=_originalPixels.Height*25.4/_originalPixels.DpiY};
                 File.Copy(_workingSourcePath??_sourcePath,request.SourcePath);
                 request.OutputPath=Path.Combine(Path.GetDirectoryName(request.SourcePath),"restored.png");
@@ -151,7 +208,7 @@ namespace VanyaTools.Native
                 request.ResumeOnly=ReferenceEquals(request,_restorePendingRequest) && request.CanResume;
                 if(_restorationHost.Confirm?.Invoke(this,request)!=true)return;
                 _restorePendingRequest=request;
-                await BeginRestorationAsync("Восстанавливаю рисунок…","restore:google/nano-banana-2:"+request.Resolution);
+                await BeginRestorationAsync("Восстанавливаю рисунок…","restore:"+request.ModelId+":"+request.Resolution);
                 var runCancellation=_restorationCancellation;var token=runCancellation.Token;
                 var result=await _restorationHost.Generate(request,stage=>Dispatcher.BeginInvoke(new Action(()=> {
                     if(_closed || !_restorationBusy || _restorationCancellation!=runCancellation)return;
@@ -179,9 +236,23 @@ namespace VanyaTools.Native
                 string reference=RestorationReference();
                 if(!_restorationHost.Review(this,reference,_restoreReady))return;
                 await BeginRestorationAsync("Загружаю принятый рисунок…");
-                await AdoptRestorationSourceAsync(_restoreReady,_restorationOffsetX-_restoreReadyOriginX,_restorationOffsetY-_restoreReadyOriginY,_restorationCancellation.Token);
-                _restored=true;_restoreCropped=false;_restoreBackgroundDone=false;_restoreKnockoutPending=false;
-                _restoreStatus.Text="Рисунок принят. Дальше — обрезка полей и удаление фона.";
+                string accepted=_restoreReady;
+                var token=_restorationCancellation.Token;
+                if(_restoreKey==Colors.Black)
+                {
+                    var separated=RestorationPath("separated");
+                    accepted=await Task.Run(()=>{
+                        var ink=PrintPhoto.FromBlack(PrintRestorationImages.Load(_restoreReady),token);
+                        if(ink==null)return _restoreReady;
+                        PrintRestorationImages.Save(ink,separated);
+                        return separated;
+                    },token);
+                }
+                await AdoptRestorationSourceAsync(accepted,_restorationOffsetX-_restoreReadyOriginX,_restorationOffsetY-_restoreReadyOriginY,token);
+                _restored=true;_restoreCropped=false;_restoreBackgroundDone=accepted!=_restoreReady;_restoreKnockoutPending=false;
+                _restoreBackgroundMethod=_restoreBackgroundDone?"Отделение от чёрного фона":null;
+                _restoreStatus.Text=_restoreBackgroundDone?"Фон удалён. Проверьте края и откройте «Готовый принт · SVG и PNG». Набирать текст не нужно.":
+                    _restoreKey==Colors.Black?"Модель не дала чёрный фон. Удалите фон вручную без нового запроса.":"Рисунок принят. Дальше — обрезка полей и удаление фона.";
             }
             catch(OperationCanceledException){}
             catch(Exception error){if(!_closed)ShowMessage(error.GetBaseException().Message,true);}
@@ -369,7 +440,7 @@ namespace VanyaTools.Native
             bool hasLast=false;
             try{string last=_restorationHost?.LastResult?.Invoke();hasLast=last!=null && File.Exists(last);}catch{}
             _restoreLast.Visibility=_restoreReady==null && hasLast?Visibility.Visible:Visibility.Collapsed;
-            _restoreNotes[0].Text=_restored?"✓ Рисунок сверен и принят":_restoreReady!=null?"Результат готов — нужна проверка":"Низкое разрешение → Nano Banana 2";
+            _restoreNotes[0].Text=_restored?"✓ Рисунок сверен и принят":_restoreReady!=null?"Результат готов — нужна проверка":"Необязательно · один запрос после подтверждения";
             _restoreNotes[1].Text=_restoreCropped?"✓ Поля обработаны":"Рисунок целиком, с запасом 2 px";
             _restoreNotes[2].Text=_restoreBackgroundDone?"✓ "+(_restoreBackgroundMethod??"Удаление фона")+" принято":_restoreKnockoutPending?"Настройте нокаут слева, затем примите":"Пипетка/палочка или нокаут";
             _restoreAcceptKnockout.Visibility=_restoreKnockoutPending?Visibility.Visible:Visibility.Collapsed;

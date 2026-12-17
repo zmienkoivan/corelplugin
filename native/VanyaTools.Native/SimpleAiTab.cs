@@ -142,8 +142,8 @@ namespace VanyaTools.Native
             }
             var correctionTools = DockerLayout.ToolGroup("Коррекция");
             _correctionButton = DockerTheme.Primary(Button("Коррекция и обводка…", async (_, __) => await OpenCorrection()));
-            _restorationButton = Button("Восстановить принт…", async (_, __) => await OpenCorrection(true));
-            _restorationButton.ToolTip = "Мастер в окне коррекции: восстановление Nano Banana 2, обрезка, фон, прозрачность и белое. Каждый запрос ИИ требует подтверждения.";
+            _restorationButton = Button("Восстановить принт…", async (_, __) => await OpenPrintRestoration());
+            _restorationButton.ToolTip = "Выделите фото или рисунок. Доступны выравнивание по четырём углам, отделение краски, надписи и SVG. Запрос ИИ требует подтверждения.";
             _correctionButton.ToolTip = "Локальная коррекция, обводка и проверки с живым предпросмотром. Справа можно открыть мастер восстановления принта.";
             if (!styleOnly) panel.Children.Add(correctionTools);
             _alphaButton = Button("Убрать полупрозрачность", async (_, __) => await RemoveSemiTransparent());
@@ -352,6 +352,8 @@ namespace VanyaTools.Native
             if (aiEdit)
             {
                 panel.Children.Add(_prompt);
+                if (mode == SimpleAiMode.Prompt)
+                    panel.Children.Add(new Expander { Header = "Заготовки для принтов", Content = RestorationPrompts.Picker(_prompt) });
             }
             _editButton = DockerTheme.Primary(Button(aiStyles ? "Применить ИИ-стиль" : "Обработать фото по промпту",
                 async (_, __) => await Run("edit")));
