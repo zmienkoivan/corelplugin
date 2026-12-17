@@ -42,16 +42,19 @@ test('muting consumes events silently; removed cards and yesterday readiness lea
   assert.equal(nextDay.count,1);assert.deepEqual(nextDay.fresh.map(c=>c.id),[2]);assert.equal(nextDay.snapshot.seen.length,1);
 });
 
-test('an old order completed today remains in the list outside its last-100 limit; archived cards stay hidden',()=>{
+test('all non-archived work and completed orders remain searchable beyond 100 cards; urgent work stays first',()=>{
   const db=new DatabaseSync(':memory:');
   try{
     db.exec('CREATE TABLE orders(id INTEGER PRIMARY KEY,state TEXT,completed_at TEXT,deleted_at TEXT,is_urgent INTEGER)');
     const insert=db.prepare('INSERT INTO orders VALUES(?,?,?,?,?)');
-    for(let i=1;i<=150;i++)insert.run(i,'new',null,null,i===1?1:0);
+    for(let i=1;i<=150;i++)insert.run(i,'new',null,null,i===5?1:0);
     db.prepare("UPDATE orders SET state='done',completed_at=? WHERE id=2").run('2026-10-28T19:00:00Z');
     db.prepare("UPDATE orders SET state='done',completed_at=? WHERE id=3").run('2026-10-28T18:59:59Z');
     db.prepare("UPDATE orders SET state='done',completed_at=?,deleted_at='2026-10-29' WHERE id=4").run('2026-10-29T09:00:00Z');
-    const rows=listOrders(db,new Date(now));assert.equal(rows.length,101);assert.equal(rows[0].id,1);
-    assert.ok(rows.some(row=>row.id===2));assert.ok(!rows.some(row=>row.id===3||row.id===4));
+    const rows=listOrders(db);assert.equal(rows.length,149);assert.equal(rows[0].id,5);
+    assert.ok(rows.some(row=>row.id===1&&row.state==='new'));
+    assert.ok(rows.some(row=>row.id===2));assert.ok(rows.some(row=>row.id===3));
+    assert.ok(!rows.some(row=>row.id===4));
+    assert.deepEqual(rows.slice(1).map(row=>row.id),Array.from({length:150},(_,i)=>150-i).filter(id=>id!==4&&id!==5));
   }finally{db.close();}
 });
