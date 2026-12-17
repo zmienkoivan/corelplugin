@@ -5,6 +5,7 @@ import OrderPhotos, { OrderListPhoto, photoCount } from './OrderPhotos';
 import OrderActions from './OrderActions';
 import ButtonProgress from './ButtonProgress';
 import IntakeKeyboard from './IntakeKeyboard';
+import OrderEditor from './OrderEditor';
 import { orderDeadline } from './order-deadlines.mjs';
 import {compareOrders,loadOrderSort,defaultOrderSort,orderSortStorageKey,orderSortMode} from './order-sort.mjs';
 import { parseOrderCode, matchesOrderSearch } from './order-lookup.mjs';
@@ -225,6 +226,7 @@ export default function Orders({ labelToken }) {
   const [settingsOpen, setSettingsOpen] = useState(!keyInput);
   const [dueDate, setDueDate] = useState('');
   const [nameEdit, setNameEdit] = useState(null);
+  const [editorOrder, setEditorOrder] = useState(null);
   const [today, setToday] = useState(() => new Date());
   const readyNotifications=useReadyNotifications({orders,scope:key,loaded:ordersScope===key&&Boolean(key),now:today,onOpen:()=>{setSettingsOpen(false);showExpress();}});
   const newOrderNotifications=useNewOrderNotifications({orders,scope:key,loaded:ordersScope===key&&Boolean(key),onOpen:showNewOrder});
@@ -961,6 +963,8 @@ export default function Orders({ labelToken }) {
               <a className="order-telegram" href={`https://t.me/c/${String(order.chatId).slice(4)}/${order.publicationMode === 'album' ? order.photoIds[0] : order.statusMessageId || order.photoIds[0]}`} target="_blank" rel="noopener noreferrer">Telegram <ArrowUpRightIcon size={16} /></a>}
             </div>
           </>} actions={<OrderActions order={order} connection={connection} busy={busy} busyAction={busyAction} onAction={changeWorkflow} />} secondaryActions={<>
+              {connection?.detailsEnabled && <button className="button order-edit-button" aria-label="Редактировать карточку" title={order.telegramSync?.action==='details'&&order.telegramSync.pending?'Изменения сохранены · обновляем Telegram':'Редактировать карточку'} disabled={busy||['sending','uncertain'].includes(order.sendState)} onClick={()=>{setNameEdit(null);setEditorOrder(order);}}>
+                {order.telegramSync?.action==='details'&&order.telegramSync.pending?<ButtonProgress/>:<PencilSimpleIcon size={22}/>}<span>Редактировать</span></button>}
               {connection?.notesEnabled && <button className="button order-notes-button" data-open-notes={order.openNoteCount > 0 ? 'true' : undefined} onClick={() => setNotesOpen(true)}><NotePencilIcon size={23} /><span>Заметки{order.openNoteCount ? ` · ${order.openNoteCount}` : ''}</span></button>}
               <div className="print-order-control"><button className="button print-order-button" aria-label="Этикетка"
                 title={`${labelFormat === 'mini' ? 'Маленькая этикетка · 45×22,5 мм' : labelFormat === 'customer' ? 'Для клиента · 80×120 мм' : 'Производство · 80×120 мм'} · ${printerLed.label}`}
@@ -984,6 +988,9 @@ export default function Orders({ labelToken }) {
       </section>
       {notesOpen && order && <OrderNotes key={order.id} order={order} serverKey={key} api={api} employee={employee} setEmployee={setEmployee} station={workstation} onClose={() => setNotesOpen(false)} onChanged={refresh} />}
       {mobileNoteOrder && <MobileNoteQr key={mobileNoteOrder.id} order={mobileNoteOrder} api={api} onClose={() => setMobileNoteOrder(null)} />}
+      {editorOrder && <OrderEditor key={editorOrder.id} order={editorOrder} api={api} onClose={()=>setEditorOrder(null)} onSaved={value=>{
+        ++refreshRequest.current;setOrder(value);setOrders(current=>current.map(item=>item.id===value.id?value:item));
+      }}/>}
     </main>
   </div>;
 }

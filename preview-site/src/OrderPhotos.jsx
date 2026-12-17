@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useId } from 'react';
 import { ArrowsOutIcon, FrameCornersIcon, CaretLeftIcon, CaretRightIcon, ImageIcon, PencilSimpleIcon } from '@phosphor-icons/react';
 import { orderPhotoCache, photoIdentity } from './order-photo-cache.mjs';
 import PhotoMarkupEditor, {MarkupPhoto,usePhotoMarkup} from './PhotoMarkup';
@@ -51,6 +51,19 @@ export function OrderListPhoto(props) {
 function CanvasIcon({ kind }) {
   const Icon = kind === 'fullscreen' ? ArrowsOutIcon : FrameCornersIcon;
   return <Icon size={26} aria-hidden="true" />;
+}
+
+function PauseOverlay({ order }) {
+  const pattern = useId().replace(/[^a-zA-Z0-9_-]/g,'');
+  if (!order.blanksPaused && !order.applicationPaused) return null;
+  const both = order.blanksPaused && order.applicationPaused;
+  const stage = both ? 'both' : order.blanksPaused ? 'blanks' : 'application';
+  return <div className="canvas-pause-overlay" data-paused-stage={stage} role="img" aria-label={`На паузе: ${both?'печать и нанесение':order.blanksPaused?'печать':'нанесение'}`}>
+    <svg width="100%" height="100%" aria-hidden="true"><defs><pattern id={`pause-${pattern}`} patternUnits="userSpaceOnUse" width="310" height={both?168:84} patternTransform="rotate(-30)">
+      <text x="12" y="46" fill={order.blanksPaused?'#e26b12':'#a05de0'}>НА ПАУЗЕ</text>
+      {both&&<text x="12" y="130" fill="#a05de0">НА ПАУЗЕ</text>}
+    </pattern></defs><rect width="100%" height="100%" fill={`url(#pause-${pattern})`}/></svg>
+  </div>;
 }
 
 function CanvasActions({ actions, secondaryActions, cornerActions }) {
@@ -159,6 +172,7 @@ function ZoomPhoto({ order, index, serverKey, count, previous, next, onFullscree
         {markup?<MarkupPhoto identity={`${order.id}:${index}:${order.photoVersions?.[index]}`} strokes={markup.data.strokes}
           photo={<OrderPhoto order={order} index={index} serverKey={serverKey} full />}/>:<OrderPhoto order={order} index={index} serverKey={serverKey} full />}
       </div>
+      <PauseOverlay order={order}/>
       {overlay && <div className="canvas-order-info" onPointerDown={event => event.stopPropagation()}
         onKeyDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
         onDoubleClick={event => event.stopPropagation()}>{overlay}</div>}
@@ -198,7 +212,7 @@ export default function OrderPhotos({ order, serverKey, actions, overlay, summar
   }, [fullscreen]);
   return <div className="order-gallery">
     {summary}
-    {!count ? <div className="gallery-empty"><CanvasActions actions={actions} secondaryActions={secondaryActions} cornerActions={cornerActions} />{overlay && <div className="canvas-order-info">{overlay}</div>}
+    {!count ? <div className="gallery-empty"><CanvasActions actions={actions} secondaryActions={secondaryActions} cornerActions={cornerActions} /><PauseOverlay order={order}/>{overlay && <div className="canvas-order-info">{overlay}</div>}
       {uploadAction && <div className="canvas-controls canvas-empty-upload">{uploadAction}</div>}<ImageIcon size={52} /><strong>Фотографии заказа</strong>
       <p>{order.photoIds?.length ? 'Снимки этой старой карточки доступны в Telegram.' : 'Фотографии появятся после заполнения карточки.'}</p></div> : <>
     <ZoomPhoto order={order} index={selected} serverKey={serverKey} count={count} previous={() => setSelected(value => value - 1)} next={() => setSelected(value => value + 1)} onFullscreen={() => setFullscreen(true)} overlay={overlay} actions={actions} secondaryActions={secondaryActions} cornerActions={cornerActions}

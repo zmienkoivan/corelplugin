@@ -137,4 +137,12 @@ test('HTTP intake is protected, survives retries, serves stable QR routes and en
   assert.equal((await api(`/${card.id}/photos/0`)).status, 404);
   assert.equal((await api('/by-label/' + card.labelToken)).status, 404);
   assert.equal((await remove({ revision: undone.revision, confirmed: true })).status, 200);
+  const editable=await(await api('/intake',{clientKey:randomUUID(),customer:'Редактор'})).json();
+  const details={revision:editable.revision,customer:'Правка на сайте',source:'ТГ',technologies:['УФ ДТФ','ТЕРМ'],description:'Описание изделия. '.repeat(300),items:'40 шт.',dueDate:'2026-12-20',isDelivery:true,isCustomerTextile:true};
+  const edit=(body,serverKey=key)=>fetch(origin+`/api/orders/${editable.id}/details`,{method:'PATCH',headers:{'X-Admin-Key':serverKey,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await(await api('/connection')).json()).detailsEnabled,true);
+  assert.equal((await edit(details,'wrong')).status,403);
+  const updated=await(await edit(details)).json();assert.equal(updated.customer,'Правка на сайте');assert.deepEqual(updated.technologies,['УФ ДТФ','ТЕРМ']);assert.equal(updated.number,editable.number);assert.equal(updated.description,details.description.trim());
+  assert.equal((await edit(details)).status,409);
+  assert.equal((await edit({...details,revision:updated.revision,state:'done'})).status,400);
 });

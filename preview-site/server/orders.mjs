@@ -15,6 +15,7 @@ import { createTelegramPhotoMarkup } from './telegram-photo-markup.mjs';
 import { listOrders } from './order-list.mjs';
 import { renderRichOrderCard, richOrderCallbacks, orderCardKeyboard } from './telegram-order-card.mjs';
 import { createTelegramOrderRefresh } from './telegram-order-refresh.mjs';
+import { orderDetails, orderDetailsCaption } from './order-details.mjs';
 
 const now = () => new Date().toISOString();
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
@@ -643,6 +644,26 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
     return publicOrder(get(id));
   }
 
+  async function setDetails(id, body) {
+    const row = get(id);
+    if (!row) throw new Error('Заказ не найден.');
+    if (['sending','uncertain'].includes(row.send_state)) throw new Error('Сначала проверьте публикацию карточки.');
+    const value = orderDetails(row, body), fields = Object.keys(value);
+    if (fields.every(field => value[field] === row[field])) return publicOrder(row);
+    const caption = orderDetailsCaption(value), next = { ...row, ...value, caption };
+    if (row.send_state === 'sent' && row.publication_mode !== 'rich' && singleCaption(next).length > (JSON.parse(row.photo_ids).length ? 1024 : 4096))
+      throw new Error('Подпись старой карточки Telegram слишком длинная. Сократите описание.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const saved = db.prepare(`UPDATE orders SET ${fields.map(field => `${field}=?`).join(',')},caption=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?`)
+        .run(...fields.map(field => value[field]), caption, now(), id, body.revision);
+      if (saved.changes !== 1) throw new Error('Карточка уже изменена. Обновите её перед сохранением.');
+      if (telegramEnabled && row.send_state === 'sent' && !telegramMissing(row)) workflowSync.enqueue(get(id),'details');
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return publicOrder(get(id));
+  }
+
   async function setCustomer(id, customer, revision) {
     if (typeof customer !== 'string' || customer.trim().length > 120 || /[\r\n\u0000]/.test(customer))
       throw new Error('Введите имя заказчика одной строкой, до 120 символов.');
@@ -1052,6 +1073,7 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
     assign: (id, clientKey) => locked(id, () => assign(id, clientKey)),
     archive: (id, revision, confirmed) => locked(id, () => archive(id, revision, confirmed)),
     setCustomer: (id, customer, revision) => locked(id, () => setCustomer(id, customer, revision)),
+    setDetails: (id, body) => locked(id, () => setDetails(id, body)),
     setDeadline: (id, dueDate, revision) => locked(id, () => setDeadline(id, dueDate, revision)),
     setUrgency: (id, isUrgent, revision) => locked(id, () => setUrgency(id, isUrgent, revision)),
     setCustomerTextile: (id, value, revision) => locked(id, () => setCustomerTextile(id, value, revision)),

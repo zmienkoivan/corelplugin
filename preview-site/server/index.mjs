@@ -379,7 +379,7 @@ const server = http.createServer(async (req, res) => {
       if (!validAdmin(req)) { json(res, 403, { error: 'Неверный ключ публикации.' }); return; }
       if (pathname === '/api/orders/connection' && req.method === 'GET') {
         try { json(res, 200, remoteOrders ? await remoteOrders.connectionInfo() : { mode: 'local', server: publicUrl,
-          intakeEnabled: true, stateEnabled: true, deadlineEnabled: true, urgencyEnabled: true, customerEnabled: true, pauseEnabled: true, customerTextileEnabled: true, blanksReadyEnabled: true, deletionEnabled: true, notesEnabled: true, photoMarkupEnabled: true }); }
+          intakeEnabled: true, stateEnabled: true, deadlineEnabled: true, urgencyEnabled: true, customerEnabled: true, detailsEnabled: true, pauseEnabled: true, customerTextileEnabled: true, blanksReadyEnabled: true, deletionEnabled: true, notesEnabled: true, photoMarkupEnabled: true }); }
         catch { json(res, 502, { error: 'Не удалось проверить подключение к рабочему серверу.' }); }
         return;
       }
@@ -388,7 +388,7 @@ const server = http.createServer(async (req, res) => {
         const writeRequest = (req.method === 'POST' && (pathname === '/api/orders/intake' || /^\/api\/orders\/\d+\/assign$/.test(pathname))) ||
           (req.method === 'PUT' && /^\/api\/orders\/\d+\/photos\/\d+\/markup$/.test(pathname)) ||
           (req.method === 'POST' && /^\/api\/orders\/\d+\/notes(?:\/\d+\/(?:activity|state))?$/.test(pathname)) ||
-          (req.method === 'PATCH' && /^\/api\/orders\/\d+\/(?:deadline|urgency|customer|customer-textile|pause|blanks-ready)$/.test(pathname)) ||
+          (req.method === 'PATCH' && /^\/api\/orders\/\d+\/(?:details|deadline|urgency|customer|customer-textile|pause|blanks-ready)$/.test(pathname)) ||
           (req.method === 'DELETE' && /^\/api\/orders\/\d+$/.test(pathname));
         if (req.method !== 'GET' && !stateRequest && !writeRequest) {
           json(res, 405, { error: 'Подключение к рабочему серверу доступно для просмотра заказов.' }); return;
@@ -396,7 +396,7 @@ const server = http.createServer(async (req, res) => {
         try {
           let payload;
           if (stateRequest || writeRequest) {
-            try { payload = await readSmallJson(req, pathname.endsWith('/markup') ? 1_000_000 : pathname.includes('/notes') ? 25_000_000 : 4096); }
+            try { payload = await readSmallJson(req, pathname.endsWith('/markup') ? 1_000_000 : pathname.includes('/notes') ? 25_000_000 : pathname.endsWith('/details') ? 32768 : 4096); }
             catch { json(res, 400, { error: 'Неверные параметры запроса.' }); return; }
           }
           const reply = stateRequest ? await remoteOrders.setState(Number(pathname.split('/')[3]), payload)
@@ -450,6 +450,8 @@ const server = http.createServer(async (req, res) => {
         } else if (/^\/api\/orders\/\d+\/assign$/.test(pathname) && req.method === 'POST') {
           const body = await readSmallJson(req);
           json(res, 200, await orders.assign(Number(pathname.split('/')[3]), body.clientKey));
+        } else if (/^\/api\/orders\/\d+\/details$/.test(pathname) && req.method === 'PATCH') {
+          json(res, 200, await orders.setDetails(Number(pathname.split('/')[3]), await readSmallJson(req, 32768)));
         } else if (/^\/api\/orders\/\d+\/customer$/.test(pathname) && req.method === 'PATCH') {
           const body = await readSmallJson(req);
           json(res, 200, await orders.setCustomer(Number(pathname.split('/')[3]), body.customer, Number(body.revision)));

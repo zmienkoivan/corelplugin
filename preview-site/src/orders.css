@@ -93,6 +93,9 @@ body.orders-screen { height:100dvh; overflow:hidden; overscroll-behavior:none; }
 @keyframes urgent-signal { 50% { opacity:.3; } }
 .order-list-footer { display:flex; justify-content:flex-end; }
 .order-list-photo-viewport { display:flex; align-items:center; justify-content:center; width:100%; height:100%; }
+.canvas-pause-overlay { position:absolute; inset:0; z-index:1; pointer-events:none; user-select:none; overflow:hidden; opacity:.3; }
+.canvas-pause-overlay text { font:800 30px sans-serif; letter-spacing:2px; }
+[data-theme=dark] .canvas-pause-overlay { opacity:.42; }
 .order-workflow-actions { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; }
 .orders-page.orders-workspace .order-workflow-actions .button { justify-content:flex-start; gap:7px; padding:8px 10px; min-width:0; font-size:var(--small); }
 .workflow-copy { display:flex; flex-direction:column; gap:3px; min-width:0; text-align:left; }

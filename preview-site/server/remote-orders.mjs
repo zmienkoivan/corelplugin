@@ -19,7 +19,7 @@ export function createRemoteOrders(server, key, fetchImpl = fetch) {
       const value = await response.json();
       cachedConnection = { mode: 'remote', server: origin.origin, intakeEnabled: value.intakeEnabled === true,
         stateEnabled: value.stateEnabled === true, deadlineEnabled: value.deadlineEnabled === true,
-        urgencyEnabled: value.urgencyEnabled === true, customerEnabled: value.customerEnabled === true, pauseEnabled: value.pauseEnabled === true,
+        urgencyEnabled: value.urgencyEnabled === true, customerEnabled: value.customerEnabled === true, detailsEnabled: value.detailsEnabled === true, pauseEnabled: value.pauseEnabled === true,
         blanksReadyEnabled: value.blanksReadyEnabled === true, customerTextileEnabled: value.customerTextileEnabled === true, deletionEnabled: value.deletionEnabled === true,
         notesEnabled: value.notesEnabled === true, photoMarkupEnabled: value.photoMarkupEnabled === true, message: 'Рабочий сервер подключён.' };
     }
@@ -58,7 +58,8 @@ export function createRemoteOrders(server, key, fetchImpl = fetch) {
         (method === 'PATCH' && /^\/api\/orders\/\d+\/pause$/.test(route) && source.pauseEnabled) ||
         (method === 'PATCH' && /^\/api\/orders\/\d+\/customer-textile$/.test(route) && source.customerTextileEnabled) ||
         (method === 'PATCH' && /^\/api\/orders\/\d+\/blanks-ready$/.test(route) && source.blanksReadyEnabled) ||
-        (method === 'PATCH' && /^\/api\/orders\/\d+\/customer$/.test(route) && source.customerEnabled);
+        (method === 'PATCH' && /^\/api\/orders\/\d+\/customer$/.test(route) && source.customerEnabled) ||
+        (method === 'PATCH' && /^\/api\/orders\/\d+\/details$/.test(route) && source.detailsEnabled);
       if (!allowed) return Response.json({ error: 'Эта функция ещё недоступна на рабочем сервере.' }, { status: 405 });
       return fetchImpl(origin.origin + route, { method,
         headers: { 'X-Admin-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
