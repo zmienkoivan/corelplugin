@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowClockwiseIcon, GearSixIcon, MagnifyingGlassIcon, TrashIcon, PencilSimpleIcon, CheckIcon, XIcon, PrinterIcon, ArrowUpRightIcon, ImageIcon, ArrowDownIcon, ArrowUpIcon, HeartIcon, CaretDownIcon, NotePencilIcon, BellRingingIcon, QrCodeIcon } from '@phosphor-icons/react';
-import OrderPhotos, { OrderPhoto, photoCount } from './OrderPhotos';
+import OrderPhotos, { OrderListPhoto, photoCount } from './OrderPhotos';
 import OrderActions from './OrderActions';
 import ButtonProgress from './ButtonProgress';
 import IntakeKeyboard from './IntakeKeyboard';
@@ -892,7 +892,7 @@ export default function Orders({ labelToken }) {
               return <div key={item.id} data-order-state={item.state} data-open-notes={item.openNoteCount > 0 ? 'true' : undefined} className={`order-list-item ${order?.id === item.id ? 'selected' : ''} ${item.isUrgent && item.state !== 'done' ? 'urgent-order' : ''} ${due.listAttention ? `deadline-${due.listAttention}` : ''}`}
                 onClick={event => { if (!event.target.closest('button,a,input,select,textarea')) selectOrder(item); }}>
                 <button type="button" className="order-list-select" aria-label={`Открыть заказ №${item.number}`} disabled={busy} onClick={() => selectOrder(item)}>
-                <span className="order-list-photo">{photoCount(item) > 0 ? <OrderPhoto order={item} serverKey={key} /> : <span className="order-no-photo"><ImageIcon size={28} /></span>}</span>
+                <span className="order-list-photo">{photoCount(item) > 0 ? <OrderListPhoto order={item} serverKey={key} /> : <span className="order-no-photo"><ImageIcon size={28} /></span>}</span>
                 <span className="order-list-copy"><span className="order-list-title">
                   <strong title={`${item.source ? item.source + ' ' : ''}${item.customer || 'Новый заказ'}`}>{`${item.source ? item.source + ' ' : ''}${item.customer || 'Новый заказ'}`}</strong>
                   <span className="order-list-number">№{item.number}</span>

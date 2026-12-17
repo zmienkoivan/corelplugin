@@ -23,6 +23,31 @@ export function OrderPhoto({ order, index = 0, serverKey, full = false, onLoad }
     : <span className="order-photo-placeholder">{current.error ? 'Фото недоступно' : <><span className="button-spinner" aria-hidden="true" />Загрузка фото…</>}</span>;
 }
 
+const listPhotoObservers = new WeakMap();
+export function OrderListPhoto(props) {
+  const host = useRef(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const root = host.current.closest('.order-list') || document;
+    let shared = listPhotoObservers.get(root);
+    if (!shared) {
+      const listeners = new Map();
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) listeners.get(entry.target)?.(entry.isIntersecting);
+      }, { root: root === document ? null : root, rootMargin: '160px 0px' });
+      shared = { observer, listeners }; listPhotoObservers.set(root, shared);
+    }
+    const element = host.current;
+    shared.listeners.set(element, setVisible); shared.observer.observe(element);
+    return () => {
+      shared.observer.unobserve(element); shared.listeners.delete(element);
+      if (!shared.listeners.size) { shared.observer.disconnect(); listPhotoObservers.delete(root); }
+    };
+  }, []);
+  return <span ref={host} className="order-list-photo-viewport">{visible && <OrderPhoto {...props} />}</span>;
+}
+
 function CanvasIcon({ kind }) {
   const Icon = kind === 'fullscreen' ? ArrowsOutIcon : FrameCornersIcon;
   return <Icon size={26} aria-hidden="true" />;
