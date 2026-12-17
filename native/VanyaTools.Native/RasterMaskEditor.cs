@@ -144,6 +144,9 @@ namespace VanyaTools.Native
             Refresh();
         }
 
+        internal bool HasArtwork => Array.Exists(_layers, layer => layer.Count > 0) ||
+            Array.Exists(_redoLayers, layer => layer.Count > 0);
+
         internal RasterProtectionMask Snapshot(int index)
         {
             var layer = _layers[index];

@@ -87,12 +87,14 @@ namespace VanyaTools.Native
             public double OffsetY { get; set; }
         }
 
+        internal Task OpenPrintRestoration() => OpenCorrection(true);
+
         private async Task OpenCorrection(bool restoration = false)
         {
             if (_busy) return;
             if (!String.IsNullOrEmpty(_readyOutput) && File.Exists(_readyOutput))
             { Report("Вставьте готовый результат или нажмите «Отложить».", true); return; }
-            bool normalizeOnLoad = _normalizeBeforeCorrection?.IsChecked == true;
+            bool normalizeOnLoad = !restoration && _normalizeBeforeCorrection?.IsChecked == true;
             string source = null;
             SetBusy(true, "Подготавливаю выделение для коррекции…");
             try
@@ -133,14 +135,22 @@ namespace VanyaTools.Native
                 TryUnderlayColor(out var color);
                 var initial = new DtfCorrectionOptions { RemoveSemiTransparent = false, Threshold = Math.Max(0, Math.Min(255, threshold)),
                     RadiusMm = radius * factor, ExpansionMm = expansion * factor, Color = color };
+                bool importedVector = false;
+                var restorationHost = PrintRestorationService.CreateHost(_token);
+                restorationHost.ImportVector = path => {
+                    VerifyCorrectionDocument(placement);
+                    string warning = _importDtf(path, "Восстановление принта · SVG");
+                    importedVector = true;
+                    return warning;
+                };
                 var dialog = new DtfCorrectionWindow(source, initial, _outlineSettings, ProcessCorrection, false,
                     (mask, width, height) => ThinElementMask.Insert(thinSource, mask, width, height),
-                    normalizeOnLoad: normalizeOnLoad, restoration: PrintRestorationService.CreateHost(_token), startRestoration: restoration);
+                    normalizeOnLoad: normalizeOnLoad, restoration: restorationHost, startRestoration: restoration);
                 var owner = PresentationSource.FromVisual(this) as HwndSource;
                 if (owner != null) new WindowInteropHelper(dialog).Owner = owner.Handle;
                 _timer.Stop(); _elapsed.Stop(); _progress.Text = "Подбор коррекции в отдельном окне. ИИ запускается только по подтверждению.";
                 if (dialog.ShowDialog() != true || dialog.Result == null)
-                { Report("Коррекция отменена. Исходник сохранён.", false); return; }
+                { Report(importedVector ? "SVG вставлен. Исходник сохранён." : "Коррекция отменена. Исходник сохранён.", false); return; }
                 var result = dialog.Result;
                 placement.OffsetX = result.OffsetMm.Item1; placement.OffsetY = result.OffsetMm.Item2;
                 // Keep the placement with the ready PNG so a failed import can

@@ -32,7 +32,7 @@ namespace VanyaTools.Native
             string raw=request.RawPath;
             if(request.ResumeOnly && File.Exists(raw) && new FileInfo(raw).Length>0)return Finish();
             var input=request.UploadInput(out string uploadPath);
-            try{ReplicateWorkerClient.Run(PrintRestorationRequest.Model,token,input,raw,progress,cancel,request.ResumeOnly);}
+            try{ReplicateWorkerClient.Run(request.ModelId,token,input,raw,progress,cancel,request.ResumeOnly);}
             catch
             {
                 if(File.Exists(raw) && new FileInfo(raw).Length>0)try{Finish();}catch(Exception error){Log.Error("Could not retain interrupted restoration output.",error);}

@@ -68,8 +68,13 @@ namespace VanyaTools.Native
             var panel = new StackPanel { Margin = new Thickness(7) };
             var fontPanel = new StackPanel { Margin = new Thickness(7) };
             FontToolsView = fontPanel;
-            sections.Children.Add(new Expander { Header = "Восстановление принта",
-                IsExpanded = true, Content = panel });
+            sections.Children.Add(DockerTheme.Primary(Button("Восстановить принт…", async (_, __) =>
+            {
+                if (!_busy && OpenWizard != null) await OpenWizard();
+            })));
+            sections.Children.Add(Note("Фото одежды · 4 угла, краски, надписи и ИИ. Сначала можно обработать локально."));
+            sections.Children.Add(new Expander { Header = "Прежние операции · A3 и SVG",
+                IsExpanded = false, Content = panel });
             var settingsPanel = new StackPanel { Margin = new Thickness(7) };
             SettingsView = DockerSettings.Section("ИИ · Replicate", settingsPanel);
             settingsPanel.Children.Add(Button("Баланс / Billing ↗", (_, __) => OpenBilling()));
@@ -109,7 +114,7 @@ namespace VanyaTools.Native
             _operation.SelectedIndex = 0;
             _operation.SelectionChanged += (_, __) => { SetPrompt(); UpdateCost(); };
             panel.Children.Add(_operation);
-            _smartRestore = new CheckBox { Content = "Полное восстановление", IsChecked = true, FontSize = 10, Margin = new Thickness(0, 4, 0, 4) };
+            _smartRestore = new CheckBox { Content = "Автоанализ Gemini + удаление фона", IsChecked = false, FontSize = 10, Margin = new Thickness(0, 4, 0, 4) };
             panel.Children.Add(_smartRestore);
             _smartRestore.Checked += (_, __) => UpdateCost();
             _smartRestore.Unchecked += (_, __) => UpdateCost();
@@ -146,6 +151,7 @@ namespace VanyaTools.Native
             advanced.Children.Add(Label("Промпт", false));
             _prompt = new TextBox { MinHeight = 110, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 11, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             advanced.Children.Add(_prompt);
+            advanced.Children.Add(RestorationPrompts.Picker(_prompt));
 
             settingsPanel.Children.Add(Label("Ключ Replicate", false));
             _token = new PasswordBox { Margin = new Thickness(0, 0, 0, 4) };
@@ -172,6 +178,8 @@ namespace VanyaTools.Native
             SetPrompt(); UpdateCost();
             RestorePendingResult();
         }
+
+        internal Func<Task> OpenWizard { get; set; }
 
         private bool EnsureSource()
         {
@@ -244,11 +252,9 @@ namespace VanyaTools.Native
                 ReportOutcome("Восстановление принта завершено; результат вставлен на холст. Проверьте текст и края по исходнику.");
                     return;
                 }
-                var input = new Dictionary<string, object> { ["prompt"] = _prompt.Text, ["output_format"] = "png" };
-                if (removeBackground) { input["image"] = data; input["preserve_alpha"] = true; input["content_moderation"] = false; }
-                else if (model.Id.Contains("kontext")) { input["input_image"] = data; input["aspect_ratio"] = "match_input_image"; input["safety_tolerance"] = 2; }
-                else if (model.Id.Contains("flux-2")) { input["input_images"] = new[] { data }; input["aspect_ratio"] = "match_input_image"; input["resolution"] = "2 MP"; }
-                else { input["image"] = data; input["go_fast"] = true; input["output_quality"] = 95; }
+                var input = removeBackground
+                    ? new Dictionary<string, object> { ["image"] = data, ["preserve_alpha"] = true, ["content_moderation"] = false }
+                    : PrintRestorationPipeline.ImageInput(model.Id, data, _prompt.Text);
                 _result = Path.Combine(Path.GetTempPath(), "Vanya-AI-" + Guid.NewGuid().ToString("N") + ".png");
                 string outputPath = _result;
                 await ExecuteJob(model.Id, key, input, outputPath);
