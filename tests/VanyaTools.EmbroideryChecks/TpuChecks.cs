@@ -18,10 +18,12 @@ internal static class TpuChecks
     private static Action<bool,string> Check;
     private static readonly BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
     private static T Field<T>(object value,string name)=>(T)value.GetType().GetField(name,Flags).GetValue(value);
-    private static void Reject(Action action,string message){try{action();}catch(Exception e)when(e is ArgumentException||e is InvalidOperationException||e is IOException){Check(true,message);return;}throw new Exception(message);}
+    private static void Reject(Action action,string message){try{action();}catch(Exception e)when(e is ArgumentException||e is InvalidOperationException||e is IOException||e is InvalidDataException){Check(true,message);return;}throw new Exception(message);}
     internal static void Run(string root,Action<bool,string> check)
     {
         Check=check;
+        Artwork(root);
+        Patch();
         foreach(string model in new[]{"google/nano-banana-pro","google/nano-banana-2"})
         {
             var request=Request();request.Model=model;request.WidthMm=250;request.Validate(false);
@@ -100,6 +102,98 @@ internal static class TpuChecks
         Check(requestRead.OutputKind=="uv-tpu"&&Field<StackPanel>(tab,"_hoopSettings").Visibility==Visibility.Collapsed,"Hidden embroidery controls block TPU mode");
         tab.GetType().GetMethod("Show",Flags).Invoke(tab,new object[]{result});
         Check(Field<StackPanel>(tab,"_cards").Children.OfType<Button>().Any(button=>button.Name=="TpuReliefOpen"&&button.IsEnabled),"AI result has no native 3D entry");
+    }
+    private static void Patch()
+    {
+        var image=TpuReliefSample.Create();
+        var tab=new TpuReliefTab(()=>throw new Exception("Unrequested capture"),(_,__)=>{});
+        tab.LoadArtwork(image);
+        var input=Field<BitmapSource>(tab,"_image");
+        var width=Field<TextBox>(tab,"_width");
+        Check(Field<Button>(tab,"_open").IsEnabled&&width.Text=="50","Independent patch tab cannot load local sample");
+        width.Text="0";Check(!Field<Button>(tab,"_open").IsEnabled,"Invalid patch size accepted");width.Text="50";
+        var source=TpuReliefArtwork.Prepare(input,50,5000);
+        Check(source.WidthMm==50&&source.HeightMm==60,"Patch dimensions changed");
+        Check(source.FieldColor==Color.FromRgb(15,48,70),"Patch field not detected");
+        var settings=TpuReliefArtwork.Defaults(source);
+        var raised=TpuReliefEngine.Render(source,settings,CancellationToken.None);
+        byte At(BitmapSource map,int x,int y)
+        {
+            var data=new byte[1]; map.CopyPixels(new Int32Rect(x,y,1,1),data,1,0);return data[0];
+        }
+        Check(At(raised.White8,500,90)==51&&At(raised.Clear,500,90)==0,"Patch field isn't low and matte");
+        Check(At(raised.White8,500,15)==255&&At(raised.Clear,500,15)==255,"Raised rim missing");
+        Check(At(raised.White8,580,270)==255&&At(raised.Clear,580,270)==255,"Internal emblem missing");
+        Check(At(raised.White8,0,0)==0&&At(raised.Clear,0,0)==0,"Ink outside patch");
+        settings.AccentClear=false;
+        var full=TpuReliefEngine.Render(source,settings,CancellationToken.None);
+        Check(At(full.Clear,500,90)==255&&full.Height.SequenceEqual(raised.Height),"Varnish changed WHITE height");
+        settings.RimMm=3;
+        var wide=TpuReliefEngine.Render(source,settings,CancellationToken.None);
+        Check(At(wide.White8,500,45)>At(raised.White8,500,45),"Wider patch rim had no effect");
+    }
+    private static void Artwork(string root)
+    {
+        int w=33,h=19;
+        var raster=new byte[w*h*4];
+        BitmapSource Image()=>BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,raster,w*4);
+        Reject(()=>TpuReliefArtwork.Prepare(Image(),10,10),"Transparent input accepted");
+        for(int p=0;p<w*h;p++)
+        {
+            int x=p%w;
+            raster[p*4+3]=x==0?(byte)0:x==1?(byte)128:(byte)255;
+            if(x>15)raster[p*4]=raster[p*4+1]=raster[p*4+2]=255;
+        }
+        Reject(()=>TpuReliefArtwork.Prepare(Image(),Double.NaN,10),"Invalid physical dimensions accepted");
+        var source=TpuReliefArtwork.Prepare(Image(),3.3,3);
+        Check(Math.Abs(source.HeightMm-1.9)<1e-8 && source.Width==w && !source.FullRectangle,"Incorrect artwork scale");
+        var settings=TpuReliefArtwork.Defaults(source);
+        settings.SmoothMm=0;settings.ArtworkMode=0;
+        TpuReliefRender Render()=>TpuReliefEngine.Render(source,settings,CancellationToken.None);
+        byte[] Bytes(BitmapSource bitmap)
+        {
+            byte[] data=new byte[w*h];bitmap.CopyPixels(data,w,0);return data;
+        }
+        var raised=Render();
+        var mesh=TpuReliefMesh.Build(raised);
+        Check(mesh.Top.Positions.First().Z<mesh.Top.Positions.Last().Z,"Artwork inverted in 3D");
+        int row=9*w;
+        byte[] white=Bytes(raised.White8),gloss=Bytes(raised.Clear);
+        Check(white[row]==0&&gloss[row]==0&&gloss[row+1]==128,"Transparency lost or applied twice");
+        Check(white[row+1]<white[row+2]&&white[row+2]<white[row+10]&&white[row+10]==255,"No convex edge in WHITE");
+        settings.WhitePercent=60;
+        var lower=Render();
+        Check(Bytes(lower.White8)[row+10]==153&&Math.Abs(lower.Height[row+10]-.39)<.00001,"WHITE maximum only affects display");
+        Check(Bytes(lower.Clear).SequenceEqual(gloss),"WHITE changed CLEAR");
+        settings.ArtworkMode=1;
+        byte[] light=Bytes(Render().White8);
+        Check(light[row+6]==51&&light[row+20]==153,"Brightness or white floor wrong");
+        settings.ArtworkMode=2;settings.ClearPercent=0;
+        var dark=Render();
+        Check(Bytes(dark.White8)[row+6]==153&&Bytes(dark.White8)[row+20]==51&&Bytes(dark.Clear).Max()==0,"Dark mode or clear limit ignored");
+        settings.WhitePercent=0;
+        Check(Bytes(Render().White8).Max()==0,"WHITE off leaves a forced base");
+        string path=Path.Combine(root,"spot-proof.pdf");
+        TpuReliefPdf.Save(raised,path);
+        string pdf=System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(path));
+        Check(new[]{"/Separation /WHITE ","/Separation /CLEAR ","/op true","/OPM 1","/OCGs [5 0 R 6 0 R 7 0 R]","/Name (COLOR)","/Count 1","/SMask 9 0 R"}.All(pdf.Contains),"Missing PDF plates or overprint");
+        Check(!pdf.Contains("/Multiply"),"Multiply corrupts the other plates");
+        source.Registered=false;
+        Reject(()=>TpuReliefPdf.Save(raised,path),"Misregistered plates written");
+        source.Registered=true;
+        var window=new TpuReliefWindow(source);
+        try
+        {
+            Field<ComboBox>(window,"_texture").SelectedIndex=0;
+            Field<DispatcherTimer>(window,"_timer").Stop();
+            Wait(window.Rebuild());
+            Check(Field<Button>(window,"_pdf").IsEnabled,"Local preview requires a paid job");
+            Field<System.Collections.Generic.Dictionary<string,Slider>>(window,"_sliders")["WhitePercent"].Value=45;
+            Check(!Field<Button>(window,"_pdf").IsEnabled,"Stale PDF can be exported");
+            Field<DispatcherTimer>(window,"_timer").Stop();Wait(window.Rebuild());
+            Check(Bytes(Field<TpuReliefRender>(window,"_ready").White8)[row+10]==115,"Window WHITE slider disconnected");
+        }
+        finally{window.Close();}
     }
     private static EmbroideryRequest Request()=>new EmbroideryRequest{OutputKind="uv-tpu",Description="Прямоугольный знак с отверстием",WidthMm=80,HeightMm=60};
     private static byte[] Bytes(BitmapSource image){int stride=(image.PixelWidth*image.Format.BitsPerPixel+7)/8;var data=new byte[stride*image.PixelHeight];image.CopyPixels(data,stride,0);return data;}

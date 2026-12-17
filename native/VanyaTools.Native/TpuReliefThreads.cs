@@ -82,7 +82,7 @@ namespace VanyaTools.Native
             }
             return result;
         }
-        private static float[] EdgeDistance(byte[] mask,int w,int h,CancellationToken cancel)
+        internal static float[] EdgeDistance(byte[] mask,int w,int h,CancellationToken cancel)
         {
             var distance=new float[mask.Length];for(int i=0;i<distance.Length;i++)distance[i]=mask[i]>5?1e9f:0;
             for(int y=0;y<h;y++)
@@ -117,7 +117,7 @@ namespace VanyaTools.Native
                 {
                     int p=y*w+x,i=p*4;if(src.White[p]<=5)continue;
                     double left=Sample(x-1,y,p),right=Sample(x+1,y,p),up=Sample(x,y-1,p),down=Sample(x,y+1,p);
-                    double nx=-(right-left)/(2*mm),nz=(down-up)/(2*mm),length=Math.Sqrt(nx*nx+nz*nz+1);nx/=length;nz/=length;double ny=1/length;
+                    double nx=-(right-left)/(2*mm),nz=(up-down)/(2*mm),length=Math.Sqrt(nx*nx+nz*nz+1);nx/=length;nz/=length;double ny=1/length;
                     double diffuse=Math.Max(0,(nx*.5+ny+nz*.5)/Math.Sqrt(1.5));double light=.38+.62*diffuse;
                     double sheen=9*Math.Pow(Math.Max(0,nx*.2+ny*.96+nz*.2),14);
                     for(int c=0;c<3;c++){colour[i+c]=(byte)Math.Max(0,Math.Min(255,src.Color[i+c]*light+sheen));neutral[i+c]=(byte)Math.Min(255,220*light+sheen);}

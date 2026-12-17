@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 
 namespace VanyaTools.Native
@@ -22,9 +23,10 @@ namespace VanyaTools.Native
             {
               cancel.ThrowIfCancellationRequested();for(int x=0;x<=nx;x++){
                 double u=x/(double)nx,v=y/(double)ny;int px=Math.Min(src.Width-1,(int)Math.Round(u*(src.Width-1))),py=Math.Min(src.Height-1,(int)Math.Round(v*(src.Height-1))),p=py*src.Width+px;
-                top.Positions.Add(new Point3D((u-.5)*src.WidthMm,height[p],(.5-v)*src.HeightMm));top.TextureCoordinates.Add(new Point(u,v));valid[y*(nx+1)+x]=src.White[p]>5;
+                // The camera looks from +Z. The top bitmap row must be farthest away.
+                top.Positions.Add(new Point3D((u-.5)*src.WidthMm,height[p],(v-.5)*src.HeightMm));top.TextureCoordinates.Add(new Point(u,v));valid[y*(nx+1)+x]=src.White[p]>5;
                 int l=py*src.Width+Math.Max(0,px-1),r=py*src.Width+Math.Min(src.Width-1,px+1),up=Math.Max(0,py-1)*src.Width+px,down=Math.Min(src.Height-1,py+1)*src.Width+px;
-                double dx=(height[r]-height[l])/(2*src.WidthMm/src.Width),dz=(height[up]-height[down])/(2*src.HeightMm/src.Height);
+                double dx=(height[r]-height[l])/(2*src.WidthMm/src.Width),dz=(height[down]-height[up])/(2*src.HeightMm/src.Height);
                 var normal=new Vector3D(-dx,1,-dz);normal.Normalize();top.Normals.Add(normal);
               }
             }
@@ -32,7 +34,7 @@ namespace VanyaTools.Native
             {
               cancel.ThrowIfCancellationRequested();for(int x=0;x<nx;x++){
                 int a=y*(nx+1)+x,b=a+1,c=a+nx+1,d=c+1;
-                Tri(a,b,c);Tri(b,d,c);
+                Tri(a,c,b);Tri(b,c,d);
                 if(valid[a]&&valid[b]&&(y==0||!valid[a-nx-1]||!valid[b-nx-1]))Side(a,b);
                 if(valid[a]&&valid[c]&&(x==0||!valid[a-1]||!valid[c-1]))Side(c,a);
                 if(valid[b]&&valid[d]&&(x==nx-1||!valid[b+1]||!valid[d+1]))Side(b,d);
@@ -40,10 +42,16 @@ namespace VanyaTools.Native
               }
             }
             top.Freeze();sides.Freeze();return new TpuReliefMesh{Top=top,Sides=sides};
-            void Tri(int a,int b,int c){if(valid[a]&&valid[b]&&valid[c]){top.TriangleIndices.Add(a);top.TriangleIndices.Add(b);top.TriangleIndices.Add(c);}}
+            void Tri(int a,int b,int c)
+            {
+                // A stroke may pass between every vertex of a coarse triangle.
+                // Local artwork uses its full-resolution alpha to clip the surface.
+                if(src.FromArtwork||valid[a]&&valid[b]&&valid[c])
+                {top.TriangleIndices.Add(a);top.TriangleIndices.Add(b);top.TriangleIndices.Add(c);}
+            }
             void Side(int a,int b)
             {
-                int p=sides.Positions.Count;var aa=top.Positions[a];var bb=top.Positions[b];sides.Positions.Add(aa);sides.Positions.Add(bb);sides.Positions.Add(new Point3D(aa.X,-.5,aa.Z));sides.Positions.Add(new Point3D(bb.X,-.5,bb.Z));
+                int p=sides.Positions.Count;var aa=top.Positions[a];var bb=top.Positions[b];sides.Positions.Add(aa);sides.Positions.Add(bb);sides.Positions.Add(new Point3D(aa.X,0,aa.Z));sides.Positions.Add(new Point3D(bb.X,0,bb.Z));
                 foreach(int index in new[]{p,p+1,p+2,p+1,p+3,p+2})sides.TriangleIndices.Add(index);
             }
         }
@@ -62,6 +70,7 @@ namespace VanyaTools.Native
         internal void Set(TpuReliefRender image,TpuReliefMesh mesh,bool exaggerate)
         {
             bool initial=_render==null;_render=image;_model.Children.Clear();
+            if(initial&&image.Source.FromArtwork){_pitch=52;_yaw=-12;}
             _model.Children.Add(new AmbientLight(Color.FromRgb(110,110,110)));_model.Children.Add(new DirectionalLight(Colors.White,new Vector3D(-.5,-1,-.5)));_model.Children.Add(new DirectionalLight(Color.FromRgb(140,145,150),new Vector3D(.5,-.3,1)));
             _scale.ScaleY=exaggerate?4:1;_top=new GeometryModel3D{Geometry=mesh.Top,Transform=_scale};_model.Children.Add(_top);
             var sideMaterial=new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(95,98,102)));_model.Children.Add(new GeometryModel3D(mesh.Sides,sideMaterial){BackMaterial=sideMaterial,Transform=_scale});
@@ -72,7 +81,27 @@ namespace VanyaTools.Native
         {
             if(_top==null)return;
             bool threads=_render.PreviewColor!=null;
-            Brush color=threads?(Brush)new ImageBrush(ShowColor?_render.PreviewColor:_render.PreviewNeutral){Stretch=Stretch.Fill}:ShowColor?(Brush)new ImageBrush(_render.Color){Stretch=Stretch.Fill}:new SolidColorBrush(Color.FromRgb(225,226,228));color.Freeze();
+            Brush color;
+            if(threads) color=new ImageBrush(ShowColor?_render.PreviewColor:_render.PreviewNeutral);
+            else if(ShowColor) color=new ImageBrush(_render.Color);
+            else if(_render.Source.FromArtwork)
+            {
+                if(_render.PreviewNeutral==null)
+                {
+                    var src=_render.Source;
+                    var neutral=new byte[src.Width*src.Height*4];
+                    for(int i=0;i<neutral.Length;i+=4)
+                    {
+                        neutral[i]=neutral[i+1]=neutral[i+2]=226;
+                        neutral[i+3]=src.Color[i+3];
+                    }
+                    _render.PreviewNeutral=BitmapSource.Create(src.Width,src.Height,96,96,PixelFormats.Bgra32,null,neutral,src.Width*4);
+                    _render.PreviewNeutral.Freeze();
+                }
+                color=new ImageBrush(_render.PreviewNeutral);
+            }
+            else color=new SolidColorBrush(Color.FromRgb(225,226,228));
+            color.Freeze();
             var material=new MaterialGroup();
             if(threads){material.Children.Add(new DiffuseMaterial(Brushes.Black));material.Children.Add(new EmissiveMaterial(color));}
             else material.Children.Add(new DiffuseMaterial(color));

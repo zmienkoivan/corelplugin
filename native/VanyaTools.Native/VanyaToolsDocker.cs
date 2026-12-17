@@ -249,7 +249,9 @@ namespace VanyaTools.Native
                         new TabItem { Header = "Вышивка", ToolTip = "ИИ-вышивка и карты UV/TPU-рельефа одним запросом 4K", Content =
                             new EmbroideryTab(() => aiTools.GetToken(), () => AiSelectionCapture.Capture(2048, 4000000), SetStatus) },
                         new TabItem { Header = "Стили", ToolTip = "Обычные эффекты фото без интернета", Content =
-                            photoTools(SimpleAiMode.LocalStyles) }
+                            photoTools(SimpleAiMode.LocalStyles) },
+                        new TabItem { Header = "UV/TPU", ToolTip = "Объёмные нашивки и мини-шевроны. WHITE → цвет → CLEAR", Content =
+                            new TpuReliefTab(() => AiSelectionCapture.Capture(4096, 16000000), SetStatus) }
                     }
                 }));
             tabs.Items.Add(ThumbnailTabs.Create("Учёт времени", ThumbnailTabs.WorkTime,

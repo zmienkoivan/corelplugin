@@ -15,6 +15,8 @@ namespace VanyaTools.Native
         internal double WidthMm,HeightMm;
         internal byte[] Color,White,Clear;
         internal bool Registered;
+        internal bool FromArtwork, FullRectangle;
+        internal System.Windows.Media.Color FieldColor;
         internal double Alignment;
         internal static EmbroideryResult Prepare(EmbroideryJob job,BitmapSource sheet,CancellationToken cancel)
         {
