@@ -35,9 +35,44 @@ internal static class Program
         { var frame = new DispatcherFrame(); Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false)); Dispatcher.PushFrame(frame); Thread.Sleep(5); }
         Check(task.IsCompleted, "UI task timed out"); task.GetAwaiter().GetResult();
     }
-    [STAThread] private static int Main()
+    [STAThread] private static int Main(string[] args)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        if (args.Length == 3 && args[0] == "--uv-proof")
+        {
+            var input = args[1] == "--patch" ? TpuReliefSample.Create() : EmbroideryImages.Load(args[1]);
+            var source = TpuReliefArtwork.Prepare(input, 50, 5000);
+            var settings = TpuReliefArtwork.Defaults(source);
+            var render = TpuReliefEngine.Render(source, settings, CancellationToken.None);
+            TpuReliefPdf.Save(render, args[2]);
+            string proofDir = Environment.GetEnvironmentVariable("VANYA_UV_PROOF");
+            if (!String.IsNullOrEmpty(proofDir))
+            {
+                EmbroideryImages.Save(render.White8, Path.Combine(proofDir, "WHITE.png"));
+                EmbroideryImages.Save(render.Clear, Path.Combine(proofDir, "CLEAR.png"));
+                EmbroideryImages.Save(render.Color, Path.Combine(proofDir, "COLOR.png"));
+                var window = new TpuReliefWindow(source);
+                var content = (FrameworkElement)window.Content;
+                using (var host = new HwndSource(new HwndSourceParameters("UV proof") { Width=1150, Height=825, WindowStyle=0 }))
+                try
+                {
+                    host.RootVisual=content;
+                    content.Measure(new Size(1150,825));
+                    content.Arrange(new Rect(0,0,1150,825));
+                    content.UpdateLayout();
+                    Field<DispatcherTimer>(window,"_timer").Stop();
+                    Pump(window.Rebuild());
+                    content.UpdateLayout();
+                    var screen = new RenderTargetBitmap(1150,825,96,96,PixelFormats.Pbgra32);
+                    var backdrop = new DrawingVisual();
+                    using(var dc=backdrop.RenderOpen())dc.DrawRectangle(Brushes.White,null,new Rect(0,0,1150,825));
+                    screen.Render(backdrop);screen.Render(content);
+                    EmbroideryImages.Save(screen, Path.Combine(proofDir, "UV-TPU.png"));
+                }
+                finally {host.RootVisual=null;window.Close();}
+            }
+            return 0;
+        }
         string root = Path.Combine(Directory.GetCurrentDirectory(), "release", "embroidery-checks-" + Guid.NewGuid().ToString("N").Substring(0, 8)); Directory.CreateDirectory(root);
         try { Requests(); string sheet = Sheet(root, 1025); Images(root, sheet); Recovery(root, sheet); Ui(root, sheet); Insertion(root, sheet); TpuChecks.Run(root,Check);ThreadReliefChecks.Run(root,Check); Console.WriteLine("Embroidery checks passed: " + checks + ". Offline WPF/images, injected workers and fake Corel; no AI charges or customer documents."); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
