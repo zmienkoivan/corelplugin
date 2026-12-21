@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Web.Extensions" />
+    <Compile Include="../../native/VanyaTools.Native/PrintPdfDestination.cs" Link="PrintPdfDestination.cs" />
     <Compile Include="../../native/VanyaTools.Updater/PrintDeliveryOutbox.cs" Link="PrintDeliveryOutbox.cs" />
   </ItemGroup>
 </Project>

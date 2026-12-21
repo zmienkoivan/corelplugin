@@ -72,18 +72,6 @@ namespace VanyaTools.Native
             return path;
         }
 
-        internal void SetFolder(int index, string path)
-        {
-            var next = Snapshot(); path = NormalizeFolder(path);
-            if (index == 0) next.PrintFolder = path;
-            else if (index == 1) next.DtfRedFolder = path;
-            else if (index == 2) next.DtfBlueFolder = path;
-            else if (index == 3) next.UvGreenFolder = path;
-            else if (index == 4) next.UvYellowFolder = path;
-            else throw new ArgumentOutOfRangeException(nameof(index));
-            Commit(next);
-        }
-
         internal void SetQuality(int dpi)
         {
             var next = Snapshot(); next.PrintDpi = dpi == 150 ? 150 : 300; Commit(next);
@@ -121,7 +109,7 @@ namespace VanyaTools.Native
         internal FrameworkElement CreateSettingsView(Action<string, bool> status)
         {
             var panel = new StackPanel { Margin = new Thickness(4) };
-            string[] titles = { "Сублимация / печать PDF", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
+            string[] titles = { "SUB · сублимация", "DTF · красная", "DTF · синяя", "UV · зелёная", "UV · жёлтая" };
             var fields = new TextBox[5];
             var modes = new ComboBox[5];
             var profiles = new TextBox[5];
@@ -187,8 +175,7 @@ namespace VanyaTools.Native
             {
                 for (int i = 0; i < fields.Length; i++)
                 {
-                    // A folder can change in the print tab while an ICC edit
-                    // is pending here. Synchronize these independent values.
+                    // Preserve unsaved folder edits when a quick ICC toggle changes.
                     if (force || String.Equals(fields[i].Text, loadedFolders[i], StringComparison.Ordinal))
                     {
                         fields[i].Text = Folder(i); loadedFolders[i] = fields[i].Text;
@@ -219,8 +206,8 @@ namespace VanyaTools.Native
                 status("Пять папок печати и индивидуальные режимы ICC сохранены на этом компьютере.", false);
             });
             panel.Children.Add(save);
-            DockerHelp.Add(panel, "На главной вкладке над корректировками находятся пять кнопок. «Сублимация» использует папку обычной печати PDF, " +
-                "сохранённую в 1.1.45; у четырёх цветных кнопок DTF/UV — ещё четыре отдельные папки. Все действия работают с любым открытым CDR. " +
+            DockerHelp.Add(panel, "Эти пять папок используются быстрыми кнопками SUB, DTF и UV на главной вкладке. " +
+                "Разовое сохранение на вкладке «Печать» открывает выбор файла и оставляет пути очередей без изменений. " +
                 "Можно указать папки приёма заданий RIP. Пустой путь отключает отправку этой кнопкой. Существующие PDF не заменяются. " +
                 "Эти настройки независимы от архива спортформы и hot folder фотовывода. " +
                 "Режим ICC задаётся отдельно для каждой кнопки. " + PrintIccOptions.Help + " " +

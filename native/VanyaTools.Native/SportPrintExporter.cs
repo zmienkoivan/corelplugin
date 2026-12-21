@@ -87,7 +87,7 @@ namespace VanyaTools.Native
                 if (confirmPage == null)
                     throw new InvalidOperationException("Для печати целого листа без выделения нужно подтверждение.");
                 string title = Convert.ToString(document.FileName) ?? "Документ";
-                string question = "Нет выделения. Печатаем активный лист?\n\n" + title + "\nЛист " +
+                string question = "Нет выделения. Экспортировать активный лист целиком в PDF?\n\n" + title + "\nЛист " +
                     Convert.ToInt32(page.Index) + (String.IsNullOrWhiteSpace(pageName) ? "" : " · " + pageName);
                 if (!confirmPage(question)) throw new OperationCanceledException("Печать активного листа отменена.");
                 // Publish the page that was shown in the confirmation, even if
@@ -314,7 +314,7 @@ namespace VanyaTools.Native
             }
         }
 
-        private static string SafeName(string name)
+        internal static string SafeName(string name)
         {
             if (String.IsNullOrWhiteSpace(name)) name = "Документ";
             var invalid = System.IO.Path.GetInvalidFileNameChars();

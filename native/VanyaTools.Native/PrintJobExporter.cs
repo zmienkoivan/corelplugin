@@ -17,15 +17,14 @@ namespace VanyaTools.Native
 
     internal static class PrintJobExporter
     {
-        internal static async Task<SportPrintExporter.Result> Export(string folder, int dpi, int button,
+        internal static async Task<SportPrintExporter.Result> Export(PrintPdfDestination destination, int dpi, int button,
             PrintIccOptions options, Func<string, bool> confirmPage, SubPrintRasterOptions subRaster = null,
             Action<string> progress = null)
         {
-            folder = PrintExportSettings.NormalizeFolder(folder);
-            if (String.IsNullOrWhiteSpace(folder)) throw new InvalidOperationException("Укажите папку этой кнопки в настройках печати.");
+            if (destination == null) throw new ArgumentNullException(nameof(destination));
             options = (options ?? new PrintIccOptions()).Copy();
             subRaster=(subRaster??new SubPrintRasterOptions()).Copy();subRaster.Validate();
-            using (var activity = WorkTimeRuntime.BeginOperation(null, "Отправка в очередь " +
+            using (var activity = WorkTimeRuntime.BeginOperation(null, destination.IsFile ? "Сохранение PDF для печати" : "Отправка в очередь " +
                 (button == 0 ? "SUB" : button == 1 ? "DTF красная" : button == 2 ? "DTF синяя" : button == 3 ? "UV зелёная" : "UV жёлтая")))
             {
                 string process = button == 0 ? "SUB" : button >= 3 ? "UV" : "DTF";
@@ -36,13 +35,14 @@ namespace VanyaTools.Native
                 SportPrintExporter.Result result = null;
                 var total = Stopwatch.StartNew(); var phase = Stopwatch.StartNew();
                 string phaseName = "Corel preparation"; bool succeeded = false;
-                Log.Info("Print job " + job + ": started, button=" + button + ", phase=" + phaseName);
+                Log.Info("Print job " + job + ": started, button=" + button + ", saveAs=" + destination.IsFile + ", phase=" + phaseName);
                 void Next(string next)
                 {
                     Log.Info("Print job " + job + ": phase=" + phaseName + ", elapsed_ms=" + phase.ElapsedMilliseconds);
                     phaseName = next; phase.Restart();
                     Log.Info("Print job " + job + ": starting phase=" + phaseName);
                     string message = next == "PDF validation and ICC" ? "Corel завершил подготовку. Проверяю PDF…" :
+                        next == "save as" ? "Сохраняю PDF в выбранный файл…" :
                         next == "local ready copy" ? "Сохраняю готовый PDF на этом ПК…" :
                         next == "hot folder delivery" ? "PDF готов. Передаю в папку печати…" : null;
                     if (message != null) progress?.Invoke(message);
@@ -70,24 +70,38 @@ namespace VanyaTools.Native
                     Next("PDF validation and ICC");
                     bool verifyOnly = options.Mode == PrintIccMode.Preserve && !result.CompressOutsideCorel &&
                         String.IsNullOrEmpty(result.RasterInks);
-                    string manifest;
+                    string manifest = null;
+                    string original = result.Path;
                     // Keep the original file locked from validation through the
                     // durable copy. No intermediate ready.pdf on unchanged jobs.
                     using (var locked = verifyOnly ? File.Open(result.Path, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
                     {
                         await ProcessPdf(result, verifyOnly ? null : ready, options.Mode, profile);
-                        Next("local ready copy");
-                        manifest = await Task.Run(() => PrintDeliveryOutbox.Create(PrintDeliveryOutbox.Root, job,
-                            verifyOnly ? result.Path : ready, Path.GetFileName(result.Path), folder, result.WidthMm, result.HeightMm,
-                            result.SortedCutContours, result.Warning));
+                        string validated = verifyOnly ? original : ready;
+                        if (destination.IsFile)
+                        {
+                            Next("save as");
+                            result.Bytes = await Task.Run(() => destination.SaveValidatedPdf(validated));
+                            result.Path = destination.FilePath;
+                        }
+                        else
+                        {
+                            Next("local ready copy");
+                            manifest = await Task.Run(() => PrintDeliveryOutbox.Create(PrintDeliveryOutbox.Root, job,
+                                validated, Path.GetFileName(original), destination.QueueFolder, result.WidthMm, result.HeightMm,
+                                result.SortedCutContours, result.Warning));
+                        }
                     }
-                    Next("hot folder delivery");
-                    SportPrintExporter.Result sent = await DeliverPrepared(manifest, progress);
+                    if (!destination.IsFile)
+                    {
+                        Next("hot folder delivery");
+                        SportPrintExporter.Result sent = await DeliverPrepared(manifest, progress);
+                        result.Path = sent.Path; result.Bytes = sent.Bytes;
+                    }
                     Next("complete");
-                    string original = result.Path;
-                    result.Path = sent.Path; result.Bytes = sent.Bytes;
                     TryDelete(original);
-                    Log.Info("Print delivery complete: mode=" + options.Mode + ", file=" + Path.GetFileName(result.Path));
+                    Log.Info((destination.IsFile ? "PDF saved" : "Print delivery complete") +
+                        ": mode=" + options.Mode + ", file=" + Path.GetFileName(result.Path));
                     activity.Complete(result.Path);
                     succeeded = true;
                     return result;

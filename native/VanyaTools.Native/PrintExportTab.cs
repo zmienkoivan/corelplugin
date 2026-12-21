@@ -7,7 +7,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using VanyaTools.Printing;
@@ -21,7 +20,8 @@ namespace VanyaTools.Native
         private readonly StackPanel _panel;
         private readonly StackPanel _quickPanel;
         private readonly List<KeyValuePair<int, Button>> _jobs = new List<KeyValuePair<int, Button>>();
-        private readonly TextBlock[] _folders = new TextBlock[5];
+        private readonly Button _saveAs;
+        private string _lastSaveDirectory;
         private readonly ComboBox[] _icc = new ComboBox[5];
         private readonly CheckBox[] _quickIcc = new CheckBox[5];
         private static readonly string[] QueueNames = {
@@ -62,8 +62,14 @@ namespace VanyaTools.Native
             _advanced = new Expander { Content = CreateSubRasterControls(), Margin = new Thickness(0, 3, 0, 4) };
             _panel.Children.Add(_advanced);
             _panel.Children.Add(CreatePendingControls());
-            AddJob(0, "Экспортировать PDF для печати", null);
-            DockerHelp.Add(_panel, "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
+            _saveAs = new Button { Content = "Сохранить PDF как…", MinHeight = 34, IsEnabled = false,
+                Margin = new Thickness(0, 5, 0, 5),
+                ToolTip = "Выберите папку и имя PDF для печати. Папки очередей SUB, DTF и UV останутся прежними." };
+            DockerTheme.Primary(_saveAs);
+            _saveAs.Click += (_, __) => Export(0, saveAs: true);
+            _panel.Children.Add(_saveAs);
+            DockerHelp.Add(_panel, "Выберите имя и место сохранения PDF. Папки быстрых кнопок настраиваются отдельно в разделе «Настройки → Печать PDF, DTF и UV». " +
+                "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
                 "Текст выводится кривыми. Тени и PowerClip подготавливаются автоматически. " +
                 "Сведение объединяет рисунок и тени в один растр. Отдельные WHITE, CLEAR и CUT остаются векторными. " + PrintIccOptions.Help);
@@ -141,15 +147,16 @@ namespace VanyaTools.Native
             _result.Text = message; _status(message, false);
         }
 
-        private void ShowResult(SportPrintExporter.Result result)
+        private void ShowResult(SportPrintExporter.Result result, bool saved = false)
         {
             string text = "PDF 1:1 · " + result.WidthMm.ToString("0.##") + "×" + result.HeightMm.ToString("0.##") +
                 " мм · " + (result.Bytes / 1048576.0).ToString("0.##") + " МБ\n" + result.Path;
             if (result.SortedCutContours > 0) text += "\nCUT: " + result.SortedCutContours + " контуров · сверху вниз змейкой.";
             if (!String.IsNullOrEmpty(result.Warning)) text += "\n" + result.Warning;
             _result.Text = text;
-            _status(String.IsNullOrWhiteSpace(result.Warning) ? "PDF отправлен в папку: " + result.Path :
-                "PDF отправлен. " + result.Warning, !String.IsNullOrWhiteSpace(result.Warning));
+            string action = saved ? "PDF сохранён" : "PDF отправлен";
+            _status(String.IsNullOrWhiteSpace(result.Warning) ? action + " · " + result.Path :
+                action + ". " + result.Warning, !String.IsNullOrWhiteSpace(result.Warning));
         }
 
         private async void RetryDelivery()
@@ -172,7 +179,7 @@ namespace VanyaTools.Native
         private FrameworkElement CreateQuickJob(int index, Color color)
         {
             var column = new StackPanel();
-            column.Children.Add(CreateJobButton(index, QueueNames[index], color, true));
+            column.Children.Add(CreateJobButton(index, QueueNames[index], color));
             var toggle = _quickIcc[index] = new CheckBox {
                 FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 0, 2),
@@ -249,35 +256,31 @@ namespace VanyaTools.Native
             return panel;
         }
 
-        private void AddJob(int index, string text, Color? color)
+        private PrintPdfDestination ChooseFile()
         {
-            var folder = new TextBlock { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
-            _folders[index] = folder;
-            var browse = new Button { Content = "Папка…", Margin = new Thickness(0, 2, 0, 2) };
-            browse.Click += (_, __) => Safe(() => {
-                var source = PresentationSource.FromVisual(this) as HwndSource;
-                string path = WindowsFolderPicker.Pick(source == null ? IntPtr.Zero : source.Handle, _settings.Folder(index), text);
-                if (!String.IsNullOrWhiteSpace(path)) _settings.SetFolder(index, path);
-            });
-            _panel.Children.Add(DockerLayout.Trailing(folder, browse));
-            _panel.Children.Add(CreateJobButton(index, text, color));
+            dynamic document = CorelApp.Get().ActiveDocument;
+            if (document == null) throw new InvalidOperationException("Откройте документ CorelDRAW для печати.");
+            string name = Convert.ToString(document.FileName);
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Сохранить PDF для печати", Filter = "PDF (*.pdf)|*.pdf",
+                FileName = SportPrintExporter.SafeName(Path.GetFileNameWithoutExtension(name)) + " - печать.pdf",
+                InitialDirectory = _lastSaveDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                DefaultExt = ".pdf", AddExtension = true, CheckPathExists = true,
+                OverwritePrompt = true, RestoreDirectory = true
+            };
+            return dialog.ShowDialog() == true ? PrintPdfDestination.SaveAs(dialog.FileName) : null;
         }
 
-        private Button CreateJobButton(int index, string text, Color? color, bool compact = false)
+        private Button CreateJobButton(int index, string text, Color color)
         {
-            var button = new Button { Content = text,
-                MinHeight = compact ? 30 : 34, IsEnabled = false, Margin = compact ? new Thickness(1) : new Thickness(0, 1, 0, 5) };
-            if (compact)
-            {
-                button.Padding = new Thickness(3, 2, 3, 2);
-                button.Content = new TextBlock { Text = index == 0 ? "SUB" : index >= 3 ? "UV" : "DTF",
+            var button = new Button { MinHeight = 30, IsEnabled = false, Margin = new Thickness(1),
+                Padding = new Thickness(3, 2, 3, 2),
+                Content = new TextBlock { Text = index == 0 ? "SUB" : index >= 3 ? "UV" : "DTF",
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                    TextWrapping = TextWrapping.NoWrap };
-            }
+                    TextWrapping = TextWrapping.NoWrap } };
             ToolTipService.SetShowOnDisabled(button, true);
-            if (color.HasValue) DockerTheme.Accent(button, color.Value, index == 4, compact);
-            else if (!compact) DockerTheme.Primary(button);
+            DockerTheme.Accent(button, color, index == 4, true);
             AutomationProperties.SetName(button, index == 0 ? text : text + " · экспорт выделения в папку");
             button.ToolTip = index == 0 ? "PDF 1:1: выделение, а без него — активная страница" : "Отправить выделение в PDF 1:1 в папку этой кнопки";
             if (index == 4)
@@ -303,7 +306,7 @@ namespace VanyaTools.Native
             _refreshing = true;
             try
             {
-                for (int i = 0; i < _folders.Length; i++)
+                for (int i = 0; i < QueueNames.Length; i++)
                 {
                     var icc = _settings.IccFor(i);
                     var items = new List<string> { PrintIccOptions.PreserveTitle, PrintIccOptions.RemoveTitle };
@@ -319,10 +322,6 @@ namespace VanyaTools.Native
                             (toggle.IsChecked == true ? "Снимите галочку для отправки без профилей." :
                             icc.EnabledMode == PrintIccMode.Assign ? "Включить выбранный профиль. " + items[2] :
                             "Включите, чтобы сохранить профили из CorelDRAW.") };
-                    if (_folders[i] == null) continue;
-                    string path = _settings.Folder(i);
-                    _folders[i].Text = String.IsNullOrWhiteSpace(path) ? "Папка не выбрана" : path;
-                    _folders[i].ToolTip = path;
                 }
                 _quality.SelectedIndex = _settings.PrintDpi == 150 ? 1 : 0;
                 var raster = _settings.SubRasterFor();
@@ -389,6 +388,7 @@ namespace VanyaTools.Native
             }
             if (_quickLoaded && _quickPanel.IsVisible)
                 QuickSelectionRead?.Invoke(selection, selectionCount);
+            if (_saveAs.IsEnabled != documentOpen) _saveAs.IsEnabled = documentOpen;
             foreach (var job in _jobs)
             {
                 bool enabled = documentOpen && (job.Key == 0 || selectionCount > 0);
@@ -396,27 +396,30 @@ namespace VanyaTools.Native
             }
         }
 
-        private async void Export(int index)
+        private async void Export(int index, bool saveAs = false)
         {
             if (_busy) return;
             _busy = true; _panel.IsEnabled = false; _quickPanel.IsEnabled = false;
             try
             {
-                string folder = PrintExportSettings.NormalizeFolder(_settings.Folder(index));
+                var destination = saveAs ? ChooseFile() :
+                    PrintPdfDestination.Queue(PrintExportSettings.NormalizeFolder(_settings.Folder(index)));
+                if (destination == null) { ReportProgress("Сохранение PDF отменено."); return; }
                 ReportProgress("Подготавливаю рисунок и PDF в Corel…");
                 // Paint the phase before the synchronous native PDF publisher.
                 // Corel COM remains on its original dispatcher thread.
                 await Dispatcher.Yield(DispatcherPriority.Background);
-                var result = await PrintJobExporter.Export(folder, _settings.PrintDpi == 150 ? 150 : 300, index,
+                var result = await PrintJobExporter.Export(destination, _settings.PrintDpi == 150 ? 150 : 300, index,
                     _settings.IccFor(index), question => MessageBox.Show(question,
-                        "Сублимация · печать активного листа", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                        saveAs ? "Сохранение активного листа в PDF" : "Сублимация · печать активного листа", MessageBoxButton.YesNo, MessageBoxImage.Question,
                         MessageBoxResult.No) == MessageBoxResult.Yes,
                     subRaster: _settings.SubRasterFor(), progress: ReportProgress);
-                ShowResult(result);
+                if (saveAs) _lastSaveDirectory = Path.GetDirectoryName(result.Path);
+                ShowResult(result, saveAs);
             }
-            catch (OperationCanceledException) { _result.Text = "Печать активного листа отменена."; _status(_result.Text, false); }
+            catch (OperationCanceledException) { ReportProgress(saveAs ? "Сохранение PDF отменено." : "Печать активного листа отменена."); }
             catch (Exception error) { Log.Error("Print PDF export failed.", error); _result.Text = error.Message; _status(error.Message, true); }
-            finally { await RefreshPending(); _panel.IsEnabled = true; _quickPanel.IsEnabled = true; _busy = false; UpdateAvailability(); }
+            finally { if (!saveAs) await RefreshPending(); _panel.IsEnabled = true; _quickPanel.IsEnabled = true; _busy = false; UpdateAvailability(); }
         }
 
         private void Safe(Action action)

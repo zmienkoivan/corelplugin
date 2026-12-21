@@ -6,6 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
+using VanyaTools.Native;
 using VanyaTools.Printing;
 
 internal static class Program
@@ -18,7 +19,7 @@ internal static class Program
         Directory.CreateDirectory(_root);
         try
         {
-            SuccessfulLocalCopy(); MissingFolderRetry(); InterruptedCopyRetry(); PublishedLostReply();
+            SaveAsWithoutQueue(); SuccessfulLocalCopy(); MissingFolderRetry(); InterruptedCopyRetry(); PublishedLostReply();
             PublishedThenConsumed(); PublishingBeforeRename(); Conflict(); CorruptPayload(); ShortPayload(); SinglePassCopy(); ExclusiveWorker(); Validation();
             if (args.Length == 1) WorkerProtocol(Path.GetFullPath(args[0]));
             Console.WriteLine("Print delivery checks passed: " + _checks);
@@ -35,6 +36,40 @@ internal static class Program
 
     private static void Check(bool value, string message)
     { _checks++; if (!value) throw new Exception(message); }
+
+    private static void SaveAsWithoutQueue()
+    {
+        string directory = Directory.CreateDirectory(Path.Combine(_root, "save-as")).FullName;
+        string hotFolder = Directory.CreateDirectory(Path.Combine(directory, "SUB")).FullName;
+        string source = Path.Combine(directory, "validated.pdf");
+        string path = Path.Combine(directory, "Макет для клиента.PDF");
+        byte[] bytes = Encoding.ASCII.GetBytes("%PDF-1.6\nvalidated bytes\n%%EOF");
+        File.WriteAllBytes(source, bytes);
+        var queue = PrintPdfDestination.Queue(hotFolder);
+        var save = PrintPdfDestination.SaveAs(path);
+        Check(save.IsFile && save.QueueFolder == null && save.FilePath == path, "Save As used the print queue.");
+        Check(save.SaveValidatedPdf(source) == bytes.Length && File.ReadAllBytes(path).SequenceEqual(bytes),
+            "The validated PDF was not saved under the chosen name.");
+        Check(!queue.IsFile && queue.QueueFolder == hotFolder && !Directory.EnumerateFileSystemEntries(hotFolder).Any(),
+            "Manual save changed the hot folder or sent a print job.");
+        Fails(() => queue.SaveValidatedPdf(source), "Queue route accepted a manual file copy.");
+        Fails(() => PrintPdfDestination.Queue(""), "Empty queue accepted.");
+        Fails(() => PrintPdfDestination.SaveAs(Path.Combine(directory,"layout.cdr")), "Non-PDF overwrite accepted.");
+
+        File.WriteAllText(path, "old");
+        PrintPdfDestination.SaveAs(path).SaveValidatedPdf(source);
+        Check(File.ReadAllBytes(path).SequenceEqual(bytes), "Confirmed replacement failed.");
+        var replacement = PrintPdfDestination.SaveAs(path);
+        File.WriteAllText(path, "someone else changed this file");
+        Fails(() => replacement.SaveValidatedPdf(source), "Changed destination overwritten.");
+        Check(File.ReadAllText(path) == "someone else changed this file", "Changed target was damaged.");
+        var collision = PrintPdfDestination.SaveAs(Path.Combine(directory, "new.pdf"));
+        File.WriteAllText(collision.FilePath, "another job");
+        Fails(() => collision.SaveValidatedPdf(source), "Unconfirmed replacement allowed.");
+        Check(File.ReadAllText(collision.FilePath) == "another job", "Collision lost unrelated data.");
+        Check(!Directory.EnumerateFiles(directory, "*.partial").Any(), "Staging file left behind.");
+    }
+
     private static Exception Fails(Action action, string message)
     {
         try { action(); } catch (Exception error) { _checks++; return error; }
