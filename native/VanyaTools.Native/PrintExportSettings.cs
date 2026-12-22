@@ -18,6 +18,7 @@ namespace VanyaTools.Native
         public string UvGreenFolder { get; set; } = "";
         public string UvYellowFolder { get; set; } = "";
         public int PrintDpi { get; set; } = 300;
+        public bool AddSelectionMargin { get; set; } = true;
         public SubPrintRasterOptions SubRaster { get; set; } = new SubPrintRasterOptions();
         public PrintIccOptions[] Icc { get; set; } = new PrintIccOptions[5];
         internal event Action Changed;
@@ -77,6 +78,12 @@ namespace VanyaTools.Native
             var next = Snapshot(); next.PrintDpi = dpi == 150 ? 150 : 300; Commit(next);
         }
 
+        internal void SetSelectionMargin(bool enabled)
+        {
+            if (AddSelectionMargin == enabled) return;
+            var next = Snapshot(); next.AddSelectionMargin = enabled; Commit(next);
+        }
+
         internal void SetIccMode(int index, PrintIccMode mode)
         {
             var next = Snapshot();
@@ -94,7 +101,8 @@ namespace VanyaTools.Native
 
         private PrintExportSettings Snapshot() => new PrintExportSettings { PrintFolder = PrintFolder,
             DtfBlueFolder = DtfBlueFolder, DtfRedFolder = DtfRedFolder, UvGreenFolder = UvGreenFolder,
-            UvYellowFolder = UvYellowFolder, PrintDpi = PrintDpi, SubRaster = SubRasterFor(), Icc = CopyIcc() };
+            UvYellowFolder = UvYellowFolder, PrintDpi = PrintDpi, AddSelectionMargin = AddSelectionMargin,
+            SubRaster = SubRasterFor(), Icc = CopyIcc() };
 
         private void Commit(PrintExportSettings next)
         {
@@ -103,6 +111,7 @@ namespace VanyaTools.Native
             PrintFolder = next.PrintFolder; DtfBlueFolder = next.DtfBlueFolder;
             DtfRedFolder = next.DtfRedFolder; UvGreenFolder = next.UvGreenFolder;
             UvYellowFolder = next.UvYellowFolder; PrintDpi = next.PrintDpi; SubRaster = next.SubRasterFor(); Icc = next.CopyIcc();
+            AddSelectionMargin = next.AddSelectionMargin;
             Changed?.Invoke();
         }
 

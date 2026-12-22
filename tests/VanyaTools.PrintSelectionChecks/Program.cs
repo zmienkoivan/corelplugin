@@ -19,7 +19,7 @@ internal static class Program
     private static void Geometry()
     {
         var ink=new PrintExportBounds {Left=-73.2,Bottom=-19.7,Width=220.79,Height=244.412};
-        var page=PrintExportBounds.PaddedPage(ink,2);
+        var page=PrintExportBounds.PaddedPage(ink,PrintExportBounds.QueueSafetyMarginMm);
         Equal(page.Width,224.79,"2 mm each horizontal edge");Equal(page.Height,248.412,"2 mm each vertical edge");
         Equal(page.Left,-75.2,"Negative left supported");Equal(page.Bottom,-21.7,"Negative bottom supported");
         Equal(ink.Width,220.79,"Source width not scaled");Equal(ink.Height,244.412,"Source height not scaled");
@@ -29,10 +29,13 @@ internal static class Program
         foreach(double value in new[] {-1.0,Double.NaN,Double.PositiveInfinity}) Reject(()=>PrintExportBounds.PaddedPage(ink,value),"Invalid margin accepted");
         Reject(()=>PrintExportBounds.PaddedPage(new PrintExportBounds {Width=5078,Height=100},2),"Oversize page must not scale");
         var plain=PrintExportBounds.PaddedPage(ink,0);Equal(plain.Width,ink.Width,"Other callers keep original width");Equal(plain.Height,ink.Height,"Other callers keep original height");
+        Equal(plain.Left,ink.Left,"No margin at left");Equal(plain.Bottom,ink.Bottom,"No margin at bottom");
+        PrintExportBounds.RequireInsidePage(ink,plain.Left,plain.Bottom,plain.Width,plain.Height,0);_checks++;
+        Equal(PrintExportBounds.PaddedPage(new PrintExportBounds {Width=5080,Height=100},0).Width,5080,"No padding at the PDF size limit");
     }
     private static void NativeAdapter()
     {
-        foreach(double margin in new[] {0.0,2.0})
+        foreach(double margin in new[] {0.0,PrintExportBounds.QueueSafetyMarginMm})
         {
             var app=new FakePrintApp();CorelClipboardTransfer.App=app;
             // Ink includes a 0.18 mm outline around the original 100 x 50 mm geometry.

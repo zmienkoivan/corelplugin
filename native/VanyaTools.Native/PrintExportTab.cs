@@ -21,6 +21,7 @@ namespace VanyaTools.Native
         private readonly StackPanel _quickPanel;
         private readonly List<KeyValuePair<int, Button>> _jobs = new List<KeyValuePair<int, Button>>();
         private readonly Button _saveAs;
+        private readonly CheckBox _selectionMargin, _quickSelectionMargin;
         private string _lastSaveDirectory;
         private readonly ComboBox[] _icc = new ComboBox[5];
         private readonly CheckBox[] _quickIcc = new CheckBox[5];
@@ -58,6 +59,8 @@ namespace VanyaTools.Native
                 if (!_refreshing) Safe(() => _settings.SetQuality(_quality.SelectedIndex == 1 ? 150 : 300));
             };
             _panel.Children.Add(_quality);
+            _selectionMargin = CreateSelectionMarginToggle();
+            _panel.Children.Add(_selectionMargin);
             _panel.Children.Add(CreateIccControls());
             _advanced = new Expander { Content = CreateSubRasterControls(), Margin = new Thickness(0, 3, 0, 4) };
             _panel.Children.Add(_advanced);
@@ -69,7 +72,7 @@ namespace VanyaTools.Native
             _saveAs.Click += (_, __) => Export(0, saveAs: true);
             _panel.Children.Add(_saveAs);
             DockerHelp.Add(_panel, "Выберите имя и место сохранения PDF. Папки быстрых кнопок настраиваются отдельно в разделе «Настройки → Печать PDF, DTF и UV». " +
-                "Если есть выделение, PDF включает только его и получает размер по его габаритам, включая обводки. " +
+                "Если есть выделение, размер PDF учитывает обводки и выбранное прозрачное поле. " +
                 "Если выделения нет, перед экспортом активной страницы целиком появится подтверждение «Да / Нет». Масштаб 1:1. " +
                 "Текст выводится кривыми. Тени и PowerClip подготавливаются автоматически. " +
                 "Сведение объединяет рисунок и тени в один растр. Отдельные WHITE, CLEAR и CUT остаются векторными. " + PrintIccOptions.Help);
@@ -84,6 +87,8 @@ namespace VanyaTools.Native
             quick.Children.Add(CreateQuickJob(4, Color.FromRgb(242, 201, 76)));
             quick.Children.Add(CreateQuickJob(0, Color.FromRgb(88, 101, 116)));
             _quickPanel.Children.Add(quick);
+            _quickSelectionMargin = CreateSelectionMarginToggle();
+            _quickPanel.Children.Add(_quickSelectionMargin);
             _quickPanel.Children.Add(CreatePendingControls());
             _result = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
             _panel.Children.Add(_result);
@@ -175,6 +180,24 @@ namespace VanyaTools.Native
 
         private static TextBlock Title(string text) => new TextBlock { Text = text, FontSize = 14,
             FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 5) };
+
+        private CheckBox CreateSelectionMarginToggle()
+        {
+            var toggle = new CheckBox {
+                Content = $"Прозрачная рамка · {PrintExportBounds.QueueSafetyMarginMm} мм", FontSize = 11,
+                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(1, 4, 0, 3),
+                ToolTip = new TextBlock { MaxWidth = 330, TextWrapping = TextWrapping.Wrap, Text =
+                    $"Добавляет по {PrintExportBounds.QueueSafetyMarginMm} мм пустого поля со всех сторон выделения без печатной линии. " +
+                    "Снимите галочку для PDF точно по габаритам выделения с обводками. " +
+                    "Общая настройка для сохранения PDF, SUB, DTF и UV. Размер целого листа сохраняется." }
+            };
+            toggle.Click += (_, __) =>
+            {
+                try { _settings.SetSelectionMargin(toggle.IsChecked == true); }
+                catch (Exception error) { Refresh(); _status(error.Message, true); }
+            };
+            return toggle;
+        }
 
         private FrameworkElement CreateQuickJob(int index, Color color)
         {
@@ -324,6 +347,7 @@ namespace VanyaTools.Native
                             "Включите, чтобы сохранить профили из CorelDRAW.") };
                 }
                 _quality.SelectedIndex = _settings.PrintDpi == 150 ? 1 : 0;
+                _selectionMargin.IsChecked = _quickSelectionMargin.IsChecked = _settings.AddSelectionMargin;
                 var raster = _settings.SubRasterFor();
                 _raster.Enabled.IsChecked = raster.Enabled;
                 _raster.Uv.IsChecked = raster.UvEnabled;
@@ -413,7 +437,7 @@ namespace VanyaTools.Native
                     _settings.IccFor(index), question => MessageBox.Show(question,
                         saveAs ? "Сохранение активного листа в PDF" : "Сублимация · печать активного листа", MessageBoxButton.YesNo, MessageBoxImage.Question,
                         MessageBoxResult.No) == MessageBoxResult.Yes,
-                    subRaster: _settings.SubRasterFor(), progress: ReportProgress);
+                    addSelectionMargin: _settings.AddSelectionMargin, subRaster: _settings.SubRasterFor(), progress: ReportProgress);
                 if (saveAs) _lastSaveDirectory = Path.GetDirectoryName(result.Path);
                 ShowResult(result, saveAs);
             }

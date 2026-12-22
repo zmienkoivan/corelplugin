@@ -18,7 +18,7 @@ namespace VanyaTools.Native
     internal static class PrintJobExporter
     {
         internal static async Task<SportPrintExporter.Result> Export(PrintPdfDestination destination, int dpi, int button,
-            PrintIccOptions options, Func<string, bool> confirmPage, SubPrintRasterOptions subRaster = null,
+            PrintIccOptions options, Func<string, bool> confirmPage, bool addSelectionMargin, SubPrintRasterOptions subRaster = null,
             Action<string> progress = null)
         {
             if (destination == null) throw new ArgumentNullException(nameof(destination));
@@ -57,7 +57,7 @@ namespace VanyaTools.Native
                     // Keep ink away from PDF/page and RIP edge rounding. This is an
                     // empty transparent margin, never a scale change or a white rectangle.
                     result = SportPrintExporter.Export(workspace, dpi, true, button != 0, processName: process,
-                        confirmPage: confirmPage, selectionMarginMm: PrintExportBounds.QueueSafetyMarginMm,
+                        confirmPage: confirmPage, selectionMarginMm: addSelectionMargin ? PrintExportBounds.QueueSafetyMarginMm : 0,
                         sortCutContours: UvCutContourOrder.ForButton(button), subRaster:subRaster);
                     Next("ICC input");
                     if (options.Mode != PrintIccMode.Preserve)
