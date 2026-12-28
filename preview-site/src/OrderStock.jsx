@@ -8,6 +8,22 @@ const sortSizes = (a, b) => {
   if (left !== -1 || right !== -1) return (left === -1 ? 999 : left) - (right === -1 ? 999 : right);
   return a.localeCompare(b, 'ru', { numeric: true });
 };
+const colorSamples = {
+  'белый': '#ffffff', 'чёрный': '#17191c', 'красный': '#c90000',
+  'винный': '#8d240e', 'вино': '#512d35', 'изумрудный': '#006f58',
+  'экрю-молоко': '#f1eee4', 'серый-бетон': '#c5c7c9', 'роза-пыль': '#e9c3c0',
+  'изолента': '#1755c8', 'тёмно-синий': '#155488', 'голубой меланж': '#78aede',
+  'бежевый': '#ebe2c7', 'кофейный': '#ab9b8f', 'светло-серый': '#cbcbcb',
+  'фиолетовый': '#372177', 'сладкая мята': '#a7c9b5', 'холодная мята': '#abc2c1',
+  'розовый': '#dcb2ab', 'фиалка': '#ddd5e8', 'желток': '#f1dbb2',
+  'зелёный': '#00684e', 'голубой': '#c8d9f3'
+};
+function ColorLabel({ color }) {
+  const sample = colorSamples[color.trim().toLocaleLowerCase('ru-RU')];
+  return <span className="stock-color-label"><span aria-hidden="true"
+    className={`stock-color-sample${sample ? '' : ' stock-color-sample-unknown'}`}
+    style={sample ? { backgroundColor: sample } : undefined} />{color}</span>;
+}
 
 export default function OrderStock({ api, order, onSaved, onClose }) {
   const [products, setProducts] = useState([]);
@@ -96,7 +112,7 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
       {order && <div className="stock-order">
         <h3>Сбор заказа</h3><p>Укажите количество по модели, цвету и размеру. Изделия резервируются за заказом до сборки.</p>
         <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Модель</th><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
-          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color">{group.color}</td>{sizes.map(size => {
+          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color"><ColorLabel color={group.color} /></td>{sizes.map(size => {
             const item = group.bySize.get(size);
             return <td key={size} className="stock-size-cell">{item ? <>
               <input aria-label={`${item.model}, ${item.color}, ${item.size}: количество в заказе`} type="number" min="1" step="1" value={lines[item.id] ?? ''} disabled={busy || picked.has(item.id)} placeholder="—"
@@ -111,7 +127,7 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
       </div>}
       <div className="stock-catalog"><h3>Остатки</h3><p>В ячейке указан остаток на складе. Нажмите размер, чтобы внести приход или списание. Свободно = остаток − резерв заказов.</p>
         <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Модель</th><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
-          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color">{group.color}</td>{sizes.map(size => {
+          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color"><ColorLabel color={group.color} /></td>{sizes.map(size => {
             const item = group.bySize.get(size);
             return <td key={size} className="stock-size-cell">{item ? <button type="button" className={`stock-cell-button${selectedProductId === item.id ? ' is-selected' : ''}`}
               aria-label={`${item.model}, ${item.color}, ${item.size}: ${item.onHand} шт. на складе, ${item.available} свободно`}
@@ -121,7 +137,7 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
           })}</tr>)}
         </tbody></table></div>
         {selectedProduct && <div className="stock-editor">
-          <h4>{selectedProduct.model} / {selectedProduct.color} / {selectedProduct.size}</h4>
+          <h4>{selectedProduct.model} / <ColorLabel color={selectedProduct.color} /> / {selectedProduct.size}</h4>
           <p>На складе: {selectedProduct.onHand} · резерв: {selectedProduct.reserved} · свободно: {selectedProduct.available}</p>
           <div className="stock-editor-actions"><label>Количество <input aria-label="Количество для прихода или списания" type="number" min="1" step="1" value={delta[selectedProduct.id] ?? ''} disabled={busy}
             onChange={event => setDelta(current => ({ ...current, [selectedProduct.id]: event.target.value }))} /></label>
