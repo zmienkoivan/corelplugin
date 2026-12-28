@@ -96,9 +96,15 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
   }
   async function saveMissingQuantity(model, color, size, key) {
     const raw = stockDrafts[key];
+    if (raw === undefined || String(raw).trim() === '' || Number(raw) === 0) {
+      cancelQuantity(key);
+      setEditingMissing(null);
+      setError('');
+      return;
+    }
     const initialQuantity = Number(raw);
-    if (raw === undefined || String(raw).trim() === '' || !Number.isSafeInteger(initialQuantity) || initialQuantity < 0 || initialQuantity > 999999) {
-      setError('Остаток должен быть целым числом от 0 до 999999.'); return;
+    if (!Number.isSafeInteger(initialQuantity) || initialQuantity < 0 || initialQuantity > 999999) {
+      setError('Остаток должен быть целым числом от 1 до 999999.'); return;
     }
     await act(async () => {
       setProducts(await api('/stock/products', { method: 'POST',
@@ -159,7 +165,7 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
                 return <td key={size} className={`stock-size-cell${!isOrderView && (changed || (!item && editingMissing === missingKey)) ? ' stock-cell-edited' : ''}`}
                   title={item ? `На складе ${item.onHand} · резерв ${item.reserved} · свободно ${item.available}` : undefined}>
                   {!item ? isOrderView ? <span className="stock-missing">—</span> : editingMissing === missingKey ? <span className="stock-cell-inline">
-                    <input autoFocus type="number" min="0" max="999999" step="1" placeholder="0" value={stockDrafts[missingKey] ?? ''} disabled={busy}
+                    <input autoFocus type="number" min="1" max="999999" step="1" value={stockDrafts[missingKey] ?? ''} disabled={busy}
                       aria-label={`${model}, ${group.color}, ${size}: новый остаток`}
                       onChange={event => setStockDrafts(current => ({ ...current, [missingKey]: event.target.value }))}
                       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); saveMissingQuantity(model, group.color, size, missingKey); }
