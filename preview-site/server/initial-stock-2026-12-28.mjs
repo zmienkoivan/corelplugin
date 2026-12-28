@@ -1,5 +1,6 @@
-// Snapshot supplied as three size/color tables. Blank cells are omitted.
+// Snapshots supplied as size/color tables. Blank cells are omitted.
 const shirt = 'Футболка оверсайз 180 г';
+const heavyShirt = 'Футболка оверсайз 250 г';
 const longsleeve = 'Лонгслив';
 const groups = [
   [shirt, 'Чёрный', { XS: 18, S: 82, M: 100, L: 182, XL: 125, XXL: 82, '3XL': 16 }],
@@ -15,6 +16,8 @@ const groups = [
   [shirt, 'Голубой меланж', { M: 15, L: 30, XL: 18 }],
   [shirt, 'Бежевый', { S: 3, M: 3 }],
   [shirt, 'Кофейный', { S: 46 }],
+  [heavyShirt, 'Белый', { S: 1, XXL: 7 }],
+  [heavyShirt, 'Чёрный', { S: 12, M: 34, L: 73, XL: 72, XXL: 54 }],
   [longsleeve, 'Светло-серый', { S: 10, M: 16, L: 26, XL: 25, XXL: 16 }],
   [longsleeve, 'Вино', { S: 9, M: 19, L: 19, XL: 16, XXL: 14 }],
   [longsleeve, 'Фиолетовый', { S: 16, M: 20, L: 8, XL: 19, XXL: 11 }],
