@@ -26,7 +26,7 @@ function ColorLabel({ color }) {
     style={sample ? { backgroundColor: sample } : undefined} />{color}</span>;
 }
 
-export default function OrderStock({ api, order, onSaved, onClose }) {
+export default function OrderStock({ api, order, view = 'inventory', onViewChange, onSaved, onClose }) {
   const [products, setProducts] = useState([]);
   const [lines, setLines] = useState(() => Object.fromEntries((order?.stockItems || []).map(item => [item.productId, String(item.quantity)])));
   const [product, setProduct] = useState({ model: '', color: '', size: '' });
@@ -35,6 +35,7 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   const [error, setError] = useState('');
   const [movements, setMovements] = useState(null);
   const [query, setQuery] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
   const adjustRequest = useRef(null);
   useEffect(() => { let active = true; api('/stock/products').then(value => { if (active) setProducts(value); })
     .catch(err => { if (active) setError(err.message); }); return () => { active = false; }; }, []);
@@ -43,7 +44,9 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   const remaining = (order?.stockItems || []).filter(item => !item.picked);
   const compositionChanged = Boolean(order && products.some(item => (lines[item.id] ?? '') !==
     String(order.stockItems?.find(line => line.productId === item.id)?.quantity ?? '')));
-  const sizes = [...new Set(products.map(item => item.size))].sort(sortSizes);
+  const models = [...new Set(products.map(item => item.model))];
+  const activeModel = models.includes(selectedModel) ? selectedModel : models[0] || '';
+  const sizes = [...new Set(products.filter(item => item.model === activeModel).map(item => item.size))].sort(sortSizes);
   const grouped = new Map();
   for (const item of products) {
     const key = JSON.stringify([item.model, item.color]);
@@ -51,8 +54,8 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
     grouped.get(key).bySize.set(item.size, item);
   }
   const search = query.trim().toLocaleLowerCase('ru-RU');
-  const visibleGroups = [...grouped.values()].filter(group =>
-    `${group.model} ${group.color} ${[...group.bySize.keys()].join(' ')}`.toLocaleLowerCase('ru-RU').includes(search));
+  const visibleGroups = [...grouped.values()].filter(group => group.model === activeModel &&
+    `${group.color} ${[...group.bySize.keys()].join(' ')}`.toLocaleLowerCase('ru-RU').includes(search));
   async function act(action) {
     setBusy(true); setError('');
     try { await action(); } catch (err) { setError(err.message); if (err.status === 409) await reload().catch(() => {}); }
@@ -61,8 +64,10 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   async function reload() { setProducts(await api('/stock/products')); }
   async function add(event) {
     event.preventDefault();
+    const model = product.model.trim() || activeModel;
     await act(async () => {
-      setProducts(await api('/stock/products', { method: 'POST', body: JSON.stringify(product) }));
+      setProducts(await api('/stock/products', { method: 'POST', body: JSON.stringify({ ...product, model }) }));
+      setSelectedModel(model);
       setProduct({ model: '', color: '', size: '' });
     });
   }
@@ -115,33 +120,43 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   }
   return <div className="stock-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <section className="stock-panel" role="dialog" aria-modal="true" aria-label="Склад изделий">
-      <header><h2>Склад изделий{order ? ` · заказ №${order.number}` : ''}</h2><button className="button" onClick={onClose} disabled={busy} aria-label="Закрыть склад">✕</button></header>
+      <header><h2>Склад изделий</h2><button className="button" onClick={onClose} disabled={busy} aria-label="Закрыть склад">✕</button></header>
       {error && <p className="orders-error" role="alert">{error}</p>}
-      <label className="stock-search">Поиск модели, цвета или размера <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Найти изделие" /></label>
-      {order && <div className="stock-order">
-        <h3>Сбор заказа</h3><p>Укажите количество по модели, цвету и размеру. Изделия резервируются за заказом до сборки.</p>
-        <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Модель</th><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
-          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color"><ColorLabel color={group.color} /></td>{sizes.map(size => {
+      {order && <nav className="stock-view-tabs" aria-label="Раздел склада">
+        <button type="button" className={view === 'inventory' ? 'active' : ''} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => onViewChange('inventory')}>Остатки</button>
+        <button type="button" className={view === 'order' ? 'active' : ''} aria-current={view === 'order' ? 'page' : undefined} onClick={() => onViewChange('order')}>Заказ №{order.number}</button>
+      </nav>}
+      <div className="stock-filters">
+        <nav className="stock-model-tabs" aria-label="Модель изделия">{models.map(model => <button type="button" key={model}
+          className={model === activeModel ? 'active' : ''} aria-pressed={model === activeModel}
+          onClick={() => { setSelectedModel(model); setQuery(''); }}>{model}</button>)}</nav>
+        <label className="stock-search">Поиск цвета <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Найти цвет" /></label>
+      </div>
+      {view === 'order' && order ? <div className="stock-order">
+        <p className="stock-hint">Укажите количество в заказе. Число после «/» — свободный остаток.</p>
+        <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
+          {visibleGroups.map(group => <tr key={group.key}><th scope="row" className="stock-color"><ColorLabel color={group.color} /></th>{sizes.map(size => {
             const item = group.bySize.get(size);
-            return <td key={size} className="stock-size-cell">{item ? <>
-              <input aria-label={`${item.model}, ${item.color}, ${item.size}: количество в заказе`} type="number" min="1" step="1" value={lines[item.id] ?? ''} disabled={busy || picked.has(item.id)} placeholder="—"
+            return <td key={size} className="stock-size-cell">{item ? <span className="stock-order-cell">
+              <input className="stock-order-input" aria-label={`${item.model}, ${item.color}, ${item.size}: количество в заказе`} title={picked.has(item.id) ? 'Изделия уже собраны' : `Свободно: ${item.available}`} type="number" min="1" step="1" value={lines[item.id] ?? ''} disabled={busy || picked.has(item.id)} placeholder="—"
                 onChange={event => setLines(current => ({ ...current, [item.id]: event.target.value }))} />
-              <small>{picked.has(item.id) ? 'Собрано' : `Своб. ${item.available}`}</small>
-            </> : <span className="stock-missing">—</span>}</td>;
+              {picked.has(item.id) ? <small title="Собрано">✓</small> : <small title={`Свободно ${item.available}`}>/{item.available}</small>}
+            </span> : <span className="stock-missing">—</span>}</td>;
           })}</tr>)}
+          {!visibleGroups.length && <tr><td colSpan={sizes.length + 1} className="stock-empty">Позиции не найдены.</td></tr>}
         </tbody></table></div>
         <div className="stock-actions"><button className="button" onClick={saveOrder} disabled={busy}>Сохранить состав заказа</button>
           <button className="button button-primary" onClick={pick} disabled={busy || compositionChanged || !remaining.length}
             title={compositionChanged ? 'Сначала сохраните состав заказа' : undefined}>Собрал изделия · списать {remaining.reduce((sum, item) => sum + item.quantity, 0)} шт.</button></div>
-      </div>}
-      <div className="stock-catalog"><h3>Остатки</h3><p>Измените число в ячейке размера и нажмите ✓ или Enter. Свободно = остаток − резерв заказов.</p>
-        <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Модель</th><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
-          {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color"><ColorLabel color={group.color} /></td>{sizes.map(size => {
+      </div> : <div className="stock-catalog">
+        <p className="stock-hint">Новый остаток → Enter или ✓. История — значок у числа; свободно показано при наличии резерва.</p>
+        <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
+          {visibleGroups.map(group => <tr key={group.key}><th scope="row" className="stock-color"><ColorLabel color={group.color} /></th>{sizes.map(size => {
             const item = group.bySize.get(size);
             const draft = item && stockDrafts[item.id];
             const changed = item && draft !== undefined && draft !== String(item.onHand);
-            return <td key={size} className={`stock-size-cell${changed ? ' stock-cell-edited' : ''}`}>{item ? <>
-              <input className="stock-on-hand-input" aria-label={`${item.model}, ${item.color}, ${item.size}: остаток на складе`} title="Новый остаток · Enter для сохранения" type="number" min="0" max="999999" step="1"
+            return <td key={size} className={`stock-size-cell${changed ? ' stock-cell-edited' : ''}`} title={item ? `На складе ${item.onHand} · резерв ${item.reserved} · свободно ${item.available}` : undefined}>{item ? <>
+              <span className="stock-cell-inline"><input className="stock-on-hand-input" aria-label={`${item.model}, ${item.color}, ${item.size}: остаток на складе`} title="Новый остаток · Enter для сохранения" type="number" min="0" max="999999" step="1"
                 value={draft ?? String(item.onHand)} disabled={busy}
                 onChange={event => setStockDrafts(current => ({ ...current, [item.id]: event.target.value }))}
                 onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); saveQuantity(item); }
@@ -149,18 +164,18 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
               {changed ? <span className="stock-cell-actions">
                 <button type="button" aria-label={`Сохранить остаток: ${item.model}, ${item.color}, ${item.size}`} title="Сохранить" onClick={() => saveQuantity(item)} disabled={busy}>✓</button>
                 <button type="button" aria-label="Отменить изменение остатка" title="Отменить" onClick={() => cancelQuantity(item.id)} disabled={busy}>×</button>
-              </span> : <span className="stock-cell-meta"><small>{item.reserved ? `Своб. ${item.available}` : 'Свободно'}</small>
-                <button type="button" className="stock-history-button" aria-label={`История: ${item.model}, ${item.color}, ${item.size}`} title="История движения" onClick={() => showHistory(item)} disabled={busy}><ClockCounterClockwiseIcon size={15} aria-hidden="true" /></button>
-              </span>}
+              </span> : <button type="button" className="stock-history-button" aria-label={`История: ${item.model}, ${item.color}, ${item.size}`} title="История движения" onClick={() => showHistory(item)} disabled={busy}><ClockCounterClockwiseIcon size={14} aria-hidden="true" /></button>}</span>
+              {item.reserved > 0 && <small className="stock-cell-caption">своб. {item.available}</small>}
             </> : <span className="stock-missing">—</span>}</td>;
           })}</tr>)}
+          {!visibleGroups.length && <tr><td colSpan={sizes.length + 1} className="stock-empty">Позиции не найдены.</td></tr>}
         </tbody></table></div>
-        <form onSubmit={add} className="stock-new-product"><h4>Новая позиция</h4>
-          <input aria-label="Модель" placeholder="Модель" value={product.model} maxLength={120} required onChange={event => setProduct(current => ({ ...current, model: event.target.value }))} />
+        <details className="stock-new-product"><summary>+ Новая позиция</summary><form onSubmit={add}>
+          <input aria-label="Модель" placeholder={activeModel ? `Модель · ${activeModel}` : 'Модель'} value={product.model} maxLength={120} required={!activeModel} onChange={event => setProduct(current => ({ ...current, model: event.target.value }))} />
           <input aria-label="Цвет" placeholder="Цвет" value={product.color} maxLength={80} required onChange={event => setProduct(current => ({ ...current, color: event.target.value }))} />
           <input aria-label="Размер" placeholder="Размер" value={product.size} maxLength={40} required onChange={event => setProduct(current => ({ ...current, size: event.target.value }))} />
-          <button className="button" disabled={busy}>Добавить позицию</button></form>
-      </div>
+          <button className="button" disabled={busy}>Добавить позицию</button></form></details>
+      </div>}
     </section>
     {movements && <div className="stock-history-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setMovements(null); }}>
       <section className="stock-history-dialog" role="dialog" aria-modal="true" aria-label={`История движения: ${movements.label}`}>

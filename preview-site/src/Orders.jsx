@@ -87,7 +87,7 @@ function savedServerKey() {
 export default function Orders({ labelToken }) {
   const [employee, setEmployeeValue] = useState(() => { try { return localStorage.getItem('vanya-workspace-employee') || ''; } catch { return ''; } });
   const [notesOpen, setNotesOpen] = useState(false);
-  const [stockOpen, setStockOpen] = useState(false);
+  const [stockView, setStockView] = useState(null);
   const [selectedLabelPhoto, setSelectedLabelPhoto] = useState(null);
   const [mobileNoteOrder, setMobileNoteOrder] = useState(null);
   const [workstation] = useState(() => {
@@ -850,7 +850,7 @@ export default function Orders({ labelToken }) {
               </button>
               <button className="button" disabled={busy || !key} onClick={() => run(() => refresh(), { action: 'refresh' })} aria-label="Обновить список" aria-busy={busyAction?.action === 'refresh'} data-loading={busyAction?.action === 'refresh' ? 'true' : undefined}>{busyAction?.action === 'refresh' ? <ButtonProgress /> : <ArrowClockwiseIcon size={25} />}</button>
               <button className="button" onClick={() => setSettingsOpen(value => !value)} aria-label="Подключение" aria-expanded={settingsOpen}><GearSixIcon size={25} /></button></div></div>
-          {connection?.stockEnabled && <div className="stock-mobile-launcher"><button className="button" onClick={() => setStockOpen(true)}>Склад изделий</button></div>}
+          {connection?.stockEnabled && <div className="stock-mobile-launcher"><button className="button" onClick={() => setStockView('inventory')}>Склад изделий</button></div>}
           <div className="technology-filter-row" style={{ gridTemplateColumns: filterColumns }} role="group" aria-label="Фильтр по технологии">
             <button type="button" className={`technology-filter-button technology-filter-all ${!technologyFilter && !deliveryFilter && !customerTextileFilter && !withoutBlanksFilter ? 'active' : ''}`} aria-label="Все технологии" aria-pressed={!technologyFilter && !deliveryFilter && !customerTextileFilter && !withoutBlanksFilter} onClick={() => { setTechnologyFilter(''); setDeliveryFilter(false); setCustomerTextileFilter(false); setWithoutBlanksFilter(false); }}><span className="technology-tag">Все</span></button>
             {activeCustomerTextileCount > 0 && <button type="button" className={`technology-filter-button ${customerTextileFilter ? 'active' : ''}`} data-filter="customer-textile" aria-label={`Фильтр: текстиль клиента, в работе: ${activeCustomerTextileCount}`} aria-pressed={customerTextileFilter} onClick={() => setCustomerTextileFilter(value => !value)}>
@@ -924,7 +924,7 @@ export default function Orders({ labelToken }) {
       <section className="order-detail" data-order-state={order?.state || ''} data-open-notes={order?.openNoteCount > 0 ? 'true' : undefined} aria-label="Работа с заказом">
         <button className="button mobile-list-back" onClick={() => setMobileOrderOpen(false)}>← Список заказов</button>
         {!order ? <div className="workspace-empty"><ImageIcon size={56} /><h2>Выберите заказ</h2><p>Карточка, фотографии и печать появятся здесь.</p>
-          {connection?.stockEnabled && <div className="canvas-corner-actions"><button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockOpen(true)}><BarnIcon size={26} aria-hidden="true" /></button></div>}
+          {connection?.stockEnabled && <div className="canvas-corner-actions"><button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockView('inventory')}><BarnIcon size={26} aria-hidden="true" /></button></div>}
         </div> : <>
           <OrderPhotos key={order.id} order={order} serverKey={key} markupEnabled={connection?.photoMarkupEnabled} employee={employee}
             initialScale={previewScale / 100}
@@ -970,7 +970,7 @@ export default function Orders({ labelToken }) {
           </>} actions={<OrderActions order={order} connection={connection} busy={busy} busyAction={busyAction} onAction={changeWorkflow} />} secondaryActions={<>
               {connection?.detailsEnabled && <button className="button order-edit-button" aria-label="Редактировать карточку" title={order.telegramSync?.action==='details'&&order.telegramSync.pending?'Изменения сохранены · обновляем Telegram':'Редактировать карточку'} disabled={busy||['sending','uncertain'].includes(order.sendState)} onClick={()=>{setNameEdit(null);setEditorOrder(order);}}>
                 {order.telegramSync?.action==='details'&&order.telegramSync.pending?<ButtonProgress/>:<PencilSimpleIcon size={22}/>}<span>Редактировать</span></button>}
-              {connection?.stockEnabled && <button className="button order-edit-button" onClick={() => setStockOpen(true)} disabled={busy}><span>Изделия · {order.stockItems?.filter(item => item.picked).length || 0}/{order.stockItems?.length || 0} собрано</span></button>}
+              {connection?.stockEnabled && <button className="button order-edit-button" onClick={() => setStockView('order')} disabled={busy}><span>Изделия · {order.stockItems?.filter(item => item.picked).length || 0}/{order.stockItems?.length || 0} собрано</span></button>}
               {connection?.notesEnabled && <button className="button order-notes-button" data-open-notes={order.openNoteCount > 0 ? 'true' : undefined} onClick={() => setNotesOpen(true)}><NotePencilIcon size={23} /><span>Заметки{order.openNoteCount ? ` · ${order.openNoteCount}` : ''}</span></button>}
               <div className="print-order-control"><button className="button print-order-button" aria-label="Этикетка"
                 title={`${labelFormat === 'mini' ? 'Маленькая этикетка · 45×22,5 мм' : labelFormat === 'customer' ? 'Для клиента · 80×120 мм' : 'Производство · 80×120 мм'} · ${printerLed.label}`}
@@ -988,7 +988,7 @@ export default function Orders({ labelToken }) {
               </div>
               {networkPrintResult?.orderId === order.id && <span className="network-print-result" data-status={networkPrintResult.status} role="status" title={networkPrintResult.error || networkPrintResult.printerName}>{printStateText[networkPrintResult.status]} · {networkPrintResult.printerName}</span>}
             </>} cornerActions={<>
-              {connection?.stockEnabled && <button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockOpen(true)} disabled={busy}><BarnIcon size={26} aria-hidden="true" /></button>}
+              {connection?.stockEnabled && <button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockView('inventory')} disabled={busy}><BarnIcon size={26} aria-hidden="true" /></button>}
               <button className="button delete-order-button" title="Удалить заказ из системы" aria-label="Удалить заказ" disabled={busy || !connection?.deletionEnabled} data-loading={busyAction?.action === 'delete' ? 'true' : undefined} aria-busy={busyAction?.action === 'delete'} onClick={deleteOrder}>{busyAction?.action === 'delete' ? <ButtonProgress /> : <TrashIcon size={25} />}</button>
             </>} />
           {printJob && <section className="label-preview" hidden aria-hidden="true"><div className={`print-label ${printJob.format === 'mini' ? 'mini-label' : 'full-label'}`}>
@@ -996,7 +996,7 @@ export default function Orders({ labelToken }) {
         </>}
       </section>
       {notesOpen && order && <OrderNotes key={order.id} order={order} serverKey={key} api={api} employee={employee} setEmployee={setEmployee} station={workstation} onClose={() => setNotesOpen(false)} onChanged={refresh} />}
-      {stockOpen && connection?.stockEnabled && <OrderStock api={api} order={order} onClose={() => setStockOpen(false)}
+      {stockView && connection?.stockEnabled && <OrderStock api={api} order={order} view={stockView} onViewChange={setStockView} onClose={() => setStockView(null)}
         onSaved={value => { ++refreshRequest.current; setOrder(value); setOrders(current => current.map(item => item.id === value.id ? value : item)); }} />}
       {mobileNoteOrder && <MobileNoteQr key={mobileNoteOrder.id} order={mobileNoteOrder} api={api} onClose={() => setMobileNoteOrder(null)} />}
       {editorOrder && <OrderEditor key={editorOrder.id} order={editorOrder} api={api} onClose={()=>setEditorOrder(null)} onSaved={value=>{
