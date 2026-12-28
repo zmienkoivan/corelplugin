@@ -120,12 +120,13 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
   }
   return <div className="stock-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <section className="stock-panel" role="dialog" aria-modal="true" aria-label="Склад изделий">
-      <header><h2>Склад изделий</h2><button className="button" onClick={onClose} disabled={busy} aria-label="Закрыть склад">✕</button></header>
+      <header className="stock-panel-header"><h2>Склад изделий</h2>
+        {order && <nav className="stock-view-tabs" aria-label="Раздел склада">
+          <button type="button" className={view === 'inventory' ? 'active' : ''} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => onViewChange('inventory')}>Остатки</button>
+          <button type="button" className={view === 'order' ? 'active' : ''} aria-current={view === 'order' ? 'page' : undefined} onClick={() => onViewChange('order')}>Заказ №{order.number}</button>
+        </nav>}
+        <button className="button stock-close-button" onClick={onClose} disabled={busy} aria-label="Закрыть склад">✕</button></header>
       {error && <p className="orders-error" role="alert">{error}</p>}
-      {order && <nav className="stock-view-tabs" aria-label="Раздел склада">
-        <button type="button" className={view === 'inventory' ? 'active' : ''} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => onViewChange('inventory')}>Остатки</button>
-        <button type="button" className={view === 'order' ? 'active' : ''} aria-current={view === 'order' ? 'page' : undefined} onClick={() => onViewChange('order')}>Заказ №{order.number}</button>
-      </nav>}
       <div className="stock-filters">
         <nav className="stock-model-tabs" aria-label="Модель изделия">{models.map(model => <button type="button" key={model}
           className={model === activeModel ? 'active' : ''} aria-pressed={model === activeModel}
@@ -133,7 +134,7 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
         <label className="stock-search">Поиск цвета <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Найти цвет" /></label>
       </div>
       {view === 'order' && order ? <div className="stock-order">
-        <p className="stock-hint">Укажите количество в заказе. Число после «/» — свободный остаток.</p>
+        <p className="stock-hint">Количество / свободно</p>
         <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
           {visibleGroups.map(group => <tr key={group.key}><th scope="row" className="stock-color"><ColorLabel color={group.color} /></th>{sizes.map(size => {
             const item = group.bySize.get(size);
@@ -149,7 +150,7 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
           <button className="button button-primary" onClick={pick} disabled={busy || compositionChanged || !remaining.length}
             title={compositionChanged ? 'Сначала сохраните состав заказа' : undefined}>Собрал изделия · списать {remaining.reduce((sum, item) => sum + item.quantity, 0)} шт.</button></div>
       </div> : <div className="stock-catalog">
-        <p className="stock-hint">Новый остаток → Enter или ✓. История — значок у числа; свободно показано при наличии резерва.</p>
+        <p className="stock-hint">Остаток: Enter или ✓ · история: значок часов</p>
         <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
           {visibleGroups.map(group => <tr key={group.key}><th scope="row" className="stock-color"><ColorLabel color={group.color} /></th>{sizes.map(size => {
             const item = group.bySize.get(size);
