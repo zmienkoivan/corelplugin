@@ -445,6 +445,9 @@ namespace VanyaTools.Native
             var itemDetails = new StackPanel { Margin = new Thickness(0, 0, 0, 3) };
             _items = Input(30); _items.Height = _items.MinHeight = _items.MaxHeight = 30;
             CompactCardField(itemDetails, "Изделия и количество", _items, false);
+            _stockSummary = Note("Изделия со склада не выбраны.");
+            itemDetails.Children.Add(_stockSummary);
+            itemDetails.Children.Add(Button("Выбрать изделия со склада", async (_, __) => await EditStock()));
 
             // Keep the intake sequence visible from top to bottom in the docker.
             body.Children.Add(frameTools);
@@ -848,6 +851,7 @@ namespace VanyaTools.Native
             if (!_data.IsUrgent.HasValue) _data.IsUrgent = _data.ServerUrgent;
             if (_data.Frames == null) _data.Frames = new List<OrderCardFrame>();
             if (_data.Technologies == null) _data.Technologies = new List<string>();
+            if (_data.StockItems == null) _data.StockItems = new List<OrderCardStockItem>();
             if (TryReadDocumentNamesFromPath(path, out string pathCustomer, out string pathDesign))
             {
                 if (String.IsNullOrWhiteSpace(_data.Customer)) _data.Customer = pathCustomer;
@@ -872,6 +876,7 @@ namespace VanyaTools.Native
                 SetSourceSelection(_data.Source);
                 _description.Text = _data.Description ?? "";
                 _items.Text = _data.Items ?? "";
+                UpdateStockSummary();
                 _dueDate.SelectedDate = ParseServerDate(_data.DueDate);
                 SetTechnologySelection(_data.Technologies);
                 _customerTextile.IsChecked = _data.IsCustomerTextile;
@@ -2667,6 +2672,7 @@ namespace VanyaTools.Native
                     answer => "Результат сервера: " + (answer.TryGetValue("sendState", out var state) ? Convert.ToString(state) : "получен"));
                 if (!SameDocument((object)doc, (object)CorelApp.Get().ActiveDocument))
                     throw new InvalidOperationException("Вернитесь в исходный CDR и загрузите заказ с сервера.");
+                bool existingStockOrder = _data.ServerOrderId > 0;
                 _data.PublishedAtUtc = DateTime.UtcNow.ToString("o");
                 ApplyServerResult(result);
                 if (includePhotos && photos.Count > 0) MarkPublishedFrames(result);
@@ -2674,6 +2680,35 @@ namespace VanyaTools.Native
                 string deadlineWarning = null;
                 string urgencyWarning = null;
                 string resultSendState = Convert.ToString(result["sendState"]);
+                string stockWarning = null;
+                if ((resultSendState == "sent" || resultSendState == "local") &&
+                    _data.StockDirty && !StockMatches(result))
+                {
+                    try
+                    {
+                        if (existingStockOrder && Convert.ToInt32(result["stockRevision"]) != _data.ServerStockRevision)
+                            throw new InvalidOperationException("Состав заказа изменился на сервере. Загрузите карточку с сервера.");
+                        _status("Резервирую изделия для заказа…", false);
+                        var stocked = await OrderServerClient.SaveStock(server, key, _data.ServerOrderId,
+                            Convert.ToInt32(result["stockRevision"]), _data.StockItems);
+                        if (!SameDocument((object)doc, (object)CorelApp.Get().ActiveDocument))
+                            throw new InvalidOperationException("Вернитесь в исходный CDR и проверьте изделия заказа.");
+                        _data.StockItems = StockItemsFromServer(stocked);
+                        _data.ServerStockRevision = Convert.ToInt32(stocked["stockRevision"]);
+                        _data.StockDirty = false;
+                        UpdateStockSummary();
+                    }
+                    catch (Exception stockError)
+                    {
+                        Log.Error("Order published but stock save failed", stockError);
+                        stockWarning = stockError.Message;
+                    }
+                }
+                else if ((resultSendState == "sent" || resultSendState == "local") && _data.StockDirty)
+                {
+                    _data.ServerStockRevision = Convert.ToInt32(result["stockRevision"]);
+                    _data.StockDirty = false;
+                }
                 // Existing order servers accept urgency through a separate
                 // endpoint. Reconcile it after publication, preserving the
                 // requested draft value if sending or reconciliation fails.
@@ -2738,14 +2773,15 @@ namespace VanyaTools.Native
                         ? "Публикация не завершена. Проверьте канал и повторите отправку этого заказа."
                         : reason);
                 }
-                if (saveWarning != null || deadlineWarning != null || urgencyWarning != null)
+                if (saveWarning != null || deadlineWarning != null || urgencyWarning != null || stockWarning != null)
                 {
                     Log.Info("Order card published: " + _data.ServerOrderNumber + " (save warning).");
                     _status("Заказ №" + _data.ServerOrderNumber +
                         " опубликован." + (deadlineWarning == null ? "" :
                             " Срок не сохранён: " + deadlineWarning + ".") +
                         (urgencyWarning == null ? "" : " Срочность не сохранена: " + urgencyWarning + ".") +
-                        (saveWarning == null ? "" : " CDR не сохранён: " + saveWarning), true);
+                        (saveWarning == null ? "" : " CDR не сохранён: " + saveWarning) +
+                        (stockWarning == null ? "" : " Изделия не зарезервированы: " + stockWarning), true);
                     return;
                 }
                 Log.Info("Order card published: " + _data.ServerOrderNumber +
@@ -2840,6 +2876,7 @@ namespace VanyaTools.Native
 
         private bool ServerTextDiffers(Dictionary<string, object> result)
         {
+            if (_data.StockDirty && !StockMatches(result)) return true;
             if (!String.Equals(SelectedDueDate(), ServerDueDate(result),
                 StringComparison.Ordinal)) return true;
             if (!String.Equals(_customer.Text.Trim(), Convert.ToString(OrderValue(result, "customer")),
@@ -2913,6 +2950,10 @@ namespace VanyaTools.Native
                 SetSourceSelection(Convert.ToString(result["source"]));
                 _description.Text = Convert.ToString(result["description"]);
                 _items.Text = Convert.ToString(result["items"]);
+                _data.StockItems = StockItemsFromServer(result);
+                _data.ServerStockRevision = Convert.ToInt32(result["stockRevision"]);
+                _data.StockDirty = false;
+                UpdateStockSummary();
                 SetTechnologySelection(ServerTechnologies(result));
                 _customerTextile.IsChecked = Flag(result, "isCustomerTextile");
                 _delivery.IsChecked = Flag(result, "isDelivery");
@@ -3407,7 +3448,7 @@ namespace VanyaTools.Native
         }
     }
 
-    public sealed class OrderCardData
+    public sealed partial class OrderCardData
     {
         public int SchemaVersion { get; set; } = 6;
         public string FrameStoreId { get; set; }

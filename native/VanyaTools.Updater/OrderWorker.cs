@@ -83,6 +83,14 @@ namespace VanyaTools.Updater
                     route += "/" + id + "/assign";
                     method = "POST";
                 }
+                else if (action == "stock-products") route += "/stock/products";
+                else if (action == "stock-save")
+                {
+                    int id = Convert.ToInt32(job["id"]);
+                    if (id < 1) throw new InvalidDataException("Неверный номер заказа.");
+                    route += "/" + id + "/stock";
+                    method = "PUT";
+                }
                 else if (action != "check" && action != "list")
                     throw new InvalidDataException("Неизвестная команда заказа.");
 
@@ -97,7 +105,7 @@ namespace VanyaTools.Updater
                 if (action.StartsWith("print-", StringComparison.Ordinal)) request.Timeout = request.ReadWriteTimeout = 30000;
                 if (action == "diagnostics") request.Timeout = request.ReadWriteTimeout = 45000;
                 if (action == "publish") WriteMultipart(request, Required(job, "details"), job["photos"] as IEnumerable);
-                if (action == "state" || action == "pause" || action == "urgency" || action == "blanks-ready" || action == "deadline" || action == "assign" || action == "print-submit" || action == "diagnostics")
+                if (action == "state" || action == "pause" || action == "urgency" || action == "blanks-ready" || action == "deadline" || action == "assign" || action == "print-submit" || action == "diagnostics" || action == "stock-save")
                     WriteJson(request, Required(job, "details"));
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {
@@ -125,6 +133,7 @@ namespace VanyaTools.Updater
                         string body = reader.ReadToEnd();
                         if (action == "unassigned" || action == "list")
                             body = "{\"orders\":" + body + "}";
+                        if (action == "stock-products") body = "{\"products\":" + body + "}";
                         Reply(serializer, true, body, null);
                     }
                 }

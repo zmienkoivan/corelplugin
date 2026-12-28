@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -36,6 +37,15 @@ namespace VanyaTools.Native
 
         internal static Task<Dictionary<string, object>> List(string server, string key) =>
             Task.Run(() => RunWorker("list", server, key, 0, null, null));
+
+        internal static Task<Dictionary<string, object>> StockProducts(string server, string key) =>
+            Task.Run(() => RunWorker("stock-products", server, key, 0, null, null));
+
+        internal static Task<Dictionary<string, object>> SaveStock(string server, string key, int orderId,
+            int stockRevision, IList<OrderCardStockItem> items) =>
+            Task.Run(() => RunWorker("stock-save", server, key, orderId, null,
+                new JavaScriptSerializer().Serialize(new { stockRevision,
+                    items = items.Select(item => new { productId = item.ProductId, quantity = item.Quantity }) })));
 
         internal static Task<byte[]> PhotoThumbnail(string server, string key, int orderId, int index) =>
             Photo(server, key, orderId, index, false);
