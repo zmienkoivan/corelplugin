@@ -379,14 +379,15 @@ const server = http.createServer(async (req, res) => {
       if (!validAdmin(req)) { json(res, 403, { error: 'Неверный ключ публикации.' }); return; }
       if (pathname === '/api/orders/connection' && req.method === 'GET') {
         try { json(res, 200, remoteOrders ? await remoteOrders.connectionInfo() : { mode: 'local', server: publicUrl,
-          intakeEnabled: true, stateEnabled: true, deadlineEnabled: true, urgencyEnabled: true, customerEnabled: true, detailsEnabled: true, pauseEnabled: true, customerTextileEnabled: true, blanksReadyEnabled: true, deletionEnabled: true, notesEnabled: true, photoMarkupEnabled: true }); }
+          intakeEnabled: true, stateEnabled: true, deadlineEnabled: true, urgencyEnabled: true, customerEnabled: true, detailsEnabled: true, pauseEnabled: true, customerTextileEnabled: true, blanksReadyEnabled: true, deletionEnabled: true, notesEnabled: true, photoMarkupEnabled: true, stockEnabled: true }); }
         catch { json(res, 502, { error: 'Не удалось проверить подключение к рабочему серверу.' }); }
         return;
       }
       if (remoteOrders) {
         const stateRequest = req.method === 'PATCH' && /^\/api\/orders\/\d+\/state$/.test(pathname);
-        const writeRequest = (req.method === 'POST' && (pathname === '/api/orders/intake' || /^\/api\/orders\/\d+\/assign$/.test(pathname))) ||
+        const writeRequest = (req.method === 'POST' && (pathname === '/api/orders/intake' || /^\/api\/orders\/\d+\/assign$/.test(pathname) || pathname === '/api/orders/stock/products' || /^\/api\/orders\/stock\/products\/\d+\/adjust$/.test(pathname) || /^\/api\/orders\/\d+\/stock\/pick$/.test(pathname))) ||
           (req.method === 'PUT' && /^\/api\/orders\/\d+\/photos\/\d+\/markup$/.test(pathname)) ||
+          (req.method === 'PUT' && /^\/api\/orders\/\d+\/stock$/.test(pathname)) ||
           (req.method === 'POST' && /^\/api\/orders\/\d+\/notes(?:\/\d+\/(?:activity|state))?$/.test(pathname)) ||
           (req.method === 'PATCH' && /^\/api\/orders\/\d+\/(?:details|deadline|urgency|customer|customer-textile|pause|blanks-ready)$/.test(pathname)) ||
           (req.method === 'DELETE' && /^\/api\/orders\/\d+$/.test(pathname));
@@ -437,6 +438,22 @@ const server = http.createServer(async (req, res) => {
             if (!image) json(res, 404, { error: 'Фото заметки не найдено.' });
             else { res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(Buffer.from(image)); }
           } else json(res, 405, { error: 'Метод заметки не поддерживается.' });
+        } else if (pathname === '/api/orders/stock/products' && req.method === 'GET')
+          json(res, 200, orders.stock.products());
+        else if (pathname === '/api/orders/stock/products' && req.method === 'POST')
+          json(res, 201, orders.stock.createProduct(await readSmallJson(req)));
+        else if (/^\/api\/orders\/stock\/products\/\d+\/movements$/.test(pathname) && req.method === 'GET')
+          json(res, 200, orders.stock.movements(Number(pathname.split('/')[5])));
+        else if (/^\/api\/orders\/stock\/products\/\d+\/adjust$/.test(pathname) && req.method === 'POST')
+          json(res, 200, orders.stock.adjust(Number(pathname.split('/')[5]), await readSmallJson(req)));
+        else if (/^\/api\/orders\/\d+\/stock$/.test(pathname) && req.method === 'PUT') {
+          const id = Number(pathname.split('/')[3]);
+          orders.stock.setItems(id, await readSmallJson(req));
+          json(res, 200, orders.get(id));
+        } else if (/^\/api\/orders\/\d+\/stock\/pick$/.test(pathname) && req.method === 'POST') {
+          const id = Number(pathname.split('/')[3]);
+          orders.stock.pick(id, await readSmallJson(req));
+          json(res, 200, orders.get(id));
         } else if (pathname === '/api/orders/intake' && req.method === 'POST') {
           const body = await readSmallJson(req);
           json(res, 201, orders.reserve(body.clientKey, body));

@@ -16,6 +16,7 @@ import { listOrders } from './order-list.mjs';
 import { renderRichOrderCard, richOrderCallbacks, orderCardKeyboard } from './telegram-order-card.mjs';
 import { createTelegramOrderRefresh } from './telegram-order-refresh.mjs';
 import { orderDetails, orderDetailsCaption } from './order-details.mjs';
+import { createOrderStock } from './order-stock.mjs';
 
 const now = () => new Date().toISOString();
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
@@ -63,6 +64,7 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
   if (!columns.includes('application_paused')) db.exec('ALTER TABLE orders ADD COLUMN application_paused INTEGER NOT NULL DEFAULT 0;');
   if (!columns.includes('deleted_at')) db.exec('ALTER TABLE orders ADD COLUMN deleted_at TEXT;');
   if (!columns.includes('deletion_reason')) db.exec('ALTER TABLE orders ADD COLUMN deletion_reason TEXT;');
+  if (!columns.includes('stock_revision')) db.exec('ALTER TABLE orders ADD COLUMN stock_revision INTEGER NOT NULL DEFAULT 0;');
   db.exec(`CREATE TABLE IF NOT EXISTS order_counters (
     period TEXT PRIMARY KEY,
     last_value INTEGER NOT NULL
@@ -70,6 +72,7 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
   CREATE UNIQUE INDEX IF NOT EXISTS orders_period_number ON orders(order_period, order_number);`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS orders_intake_key ON orders(intake_key);
     CREATE UNIQUE INDEX IF NOT EXISTS orders_label_token ON orders(label_token);`);
+  const stock = createOrderStock(db);
   const telegramEnabled = Boolean(token && channel);
   const telegramNotesEnabled = telegramEnabled && notesTelegram;
   const buttonsVersion = telegramNotesEnabled ? 'v8-notes' : 'v8';
@@ -184,7 +187,7 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
     revision: row.revision, photoIds: JSON.parse(row.photo_ids),
     caption: row.caption, customer: row.customer, source: row.source,
     technologies: JSON.parse(row.technologies), description: row.description,
-    items: row.items,
+    items: row.items, stockItems: stock.items(row.id), stockRevision: row.stock_revision,
     statusMessageId: row.status_message_id, createdAt: row.created_at,
     updatedAt: row.updated_at };
   };
@@ -1068,7 +1071,7 @@ export function createOrders({ dataRoot, token, channel, allowedUsers, startPoll
     }
   }
 
-  return { create, reserve, notes, photoMarkup:{read:photoMarkup.read,save:(id,index,body)=>locked(id,()=>photoMarkup.save(id,index,body))},
+  return { create, reserve, stock, notes, photoMarkup:{read:photoMarkup.read,save:(id,index,body)=>locked(id,()=>photoMarkup.save(id,index,body))},
     createNote: (id, body) => locked(id, () => notes.create(id, body)),
     assign: (id, clientKey) => locked(id, () => assign(id, clientKey)),
     archive: (id, revision, confirmed) => locked(id, () => archive(id, revision, confirmed)),

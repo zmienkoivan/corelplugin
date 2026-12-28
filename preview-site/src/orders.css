@@ -440,6 +440,10 @@ body.orders-screen { height:100dvh; overflow:hidden; overscroll-behavior:none; }
 
 /* Monitor view: the photo surface reaches the screen top, with tools on the canvas. */
 .orders-page.orders-workspace .order-detail { padding-top:0; }
+.orders-page.orders-workspace .stock-toolbar { display:flex; justify-content:flex-end; align-items:center; flex:none; min-height:54px; padding:6px 2px 0; }
+.orders-page.orders-workspace .stock-toolbar .button { min-height:42px; background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+.orders-page.orders-workspace .stock-mobile-launcher { display:none; }
+@media(max-width:599px) { .orders-page.orders-workspace .stock-mobile-launcher { display:flex; justify-content:flex-end; padding:0 4px 8px; } }
 .orders-page.orders-workspace .canvas-actions { position:absolute; top:0; left:14px; z-index:5; display:flex; flex-direction:column; align-items:flex-start; gap:6px; max-width:calc(100% - 90px); cursor:default; }
 .orders-page.orders-workspace .canvas-actions .gallery-toolbar { min-width:0; width:100%; }
 .orders-page.orders-workspace .canvas-actions .order-workflow-actions { flex-wrap:wrap; }

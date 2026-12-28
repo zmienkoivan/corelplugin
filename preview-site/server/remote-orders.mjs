@@ -21,7 +21,8 @@ export function createRemoteOrders(server, key, fetchImpl = fetch) {
         stateEnabled: value.stateEnabled === true, deadlineEnabled: value.deadlineEnabled === true,
         urgencyEnabled: value.urgencyEnabled === true, customerEnabled: value.customerEnabled === true, detailsEnabled: value.detailsEnabled === true, pauseEnabled: value.pauseEnabled === true,
         blanksReadyEnabled: value.blanksReadyEnabled === true, customerTextileEnabled: value.customerTextileEnabled === true, deletionEnabled: value.deletionEnabled === true,
-        notesEnabled: value.notesEnabled === true, photoMarkupEnabled: value.photoMarkupEnabled === true, message: 'Рабочий сервер подключён.' };
+        notesEnabled: value.notesEnabled === true, photoMarkupEnabled: value.photoMarkupEnabled === true,
+        stockEnabled: value.stockEnabled === true, message: 'Рабочий сервер подключён.' };
     }
     checkedAt = Date.now(); return cachedConnection;
   }
@@ -49,6 +50,8 @@ export function createRemoteOrders(server, key, fetchImpl = fetch) {
     async write(route, method, body) {
       const source = await connectionInfo();
       const allowed = (method === 'POST' && route === '/api/orders/intake' && source.intakeEnabled) ||
+        (source.stockEnabled && ((method === 'POST' && (route === '/api/orders/stock/products' || /^\/api\/orders\/stock\/products\/\d+\/adjust$/.test(route) || /^\/api\/orders\/\d+\/stock\/pick$/.test(route))) ||
+          (method === 'PUT' && /^\/api\/orders\/\d+\/stock$/.test(route)))) ||
         (method === 'PUT' && /^\/api\/orders\/\d+\/photos\/\d+\/markup$/.test(route) && source.photoMarkupEnabled) ||
         (method === 'POST' && /^\/api\/orders\/\d+\/notes(?:\/\d+\/(?:activity|state))?$/.test(route) && source.notesEnabled) ||
         (method === 'DELETE' && /^\/api\/orders\/\d+$/.test(route) && source.deletionEnabled) ||
@@ -66,7 +69,7 @@ export function createRemoteOrders(server, key, fetchImpl = fetch) {
         redirect: 'error', signal: AbortSignal.timeout(60_000) });
     },
     async read(route) {
-      if (!/^\/api\/orders(?:$|\/(?:unassigned|imports|\d+(?:\/photos\/\d+(?:\/markup)?|\/label|\/notes(?:\/\d+\/photos\/\d+)?)?|by-number\/\d{5}|by-label\/[A-Za-z0-9_-]{22})$)/.test(route.split('?')[0]))
+      if (!/^\/api\/orders(?:$|\/(?:unassigned|imports|stock\/products(?:\/\d+\/movements)?|\d+(?:\/photos\/\d+(?:\/markup)?|\/label|\/notes(?:\/\d+\/photos\/\d+)?)?|by-number\/\d{5}|by-label\/[A-Za-z0-9_-]{22})$)/.test(route.split('?')[0]))
         return Response.json({ error: 'Этот маршрут недоступен при просмотре рабочего сервера.' }, { status: 404 });
       const response = await fetchImpl(origin.origin + route, {
         headers: { 'X-Admin-Key': key }, redirect: 'error', signal: AbortSignal.timeout(25_000) });
