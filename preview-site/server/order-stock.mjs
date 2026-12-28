@@ -73,12 +73,16 @@ export function createOrderStock(db) {
     const model = field(body.model, 'Модель', 120);
     const color = field(body.color, 'Цвет', 80);
     const size = field(body.size, 'Размер', 40);
-    try { db.prepare('INSERT INTO stock_products(model,color,size,created_at) VALUES(?,?,?,?)')
-      .run(model, color, size, timestamp()); }
+    const initialQuantity = body.initialQuantity === undefined ? 0 : integer(body.initialQuantity, 'Начальный остаток');
+    let productId;
+    try { productId = db.prepare('INSERT INTO stock_products(model,color,size,quantity,created_at) VALUES(?,?,?,?,?)')
+      .run(model, color, size, initialQuantity, timestamp()).lastInsertRowid; }
     catch (error) {
       if (/UNIQUE/.test(error.message)) throw Object.assign(new Error('Такая модель, цвет и размер уже есть на складе.'), { status: 409 });
       throw error;
     }
+    if (initialQuantity > 0) db.prepare('INSERT INTO stock_movements(product_id,delta,kind,note,created_at) VALUES(?,?,?,?,?)')
+      .run(productId, initialQuantity, 'receipt', 'Начальный остаток из таблицы', timestamp());
     return products();
   });
   const adjust = (productId, body) => transaction(() => {

@@ -31,6 +31,7 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
   const [lines, setLines] = useState(() => Object.fromEntries((order?.stockItems || []).map(item => [item.productId, String(item.quantity)])));
   const [product, setProduct] = useState({ model: '', color: '', size: '' });
   const [stockDrafts, setStockDrafts] = useState({});
+  const [editingMissing, setEditingMissing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [movements, setMovements] = useState(null);
@@ -93,6 +94,19 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
       cancelQuantity(item.id);
     });
   }
+  async function saveMissingQuantity(model, color, size, key) {
+    const raw = stockDrafts[key];
+    const initialQuantity = Number(raw);
+    if (raw === undefined || String(raw).trim() === '' || !Number.isSafeInteger(initialQuantity) || initialQuantity < 0 || initialQuantity > 999999) {
+      setError('Остаток должен быть целым числом от 0 до 999999.'); return;
+    }
+    await act(async () => {
+      setProducts(await api('/stock/products', { method: 'POST',
+        body: JSON.stringify({ model, color, size, initialQuantity }) }));
+      cancelQuantity(key);
+      setEditingMissing(null);
+    });
+  }
   async function showHistory(item) {
     await act(async () => setMovements({ productId: item.id, label: `${item.model} / ${item.color} / ${item.size}`,
       rows: await api(`/stock/products/${item.id}/movements`) }));
@@ -139,11 +153,23 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
             <table className="stock-matrix"><thead><tr><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
               {groups.map(group => <tr key={group.key}><th scope="row" className="stock-color"><ColorLabel color={group.color} /></th>{sizes.map(size => {
                 const item = group.bySize.get(size);
+                const missingKey = JSON.stringify([model, group.color, size]);
                 const draft = item && stockDrafts[item.id];
                 const changed = item && draft !== undefined && draft !== String(item.onHand);
-                return <td key={size} className={`stock-size-cell${!isOrderView && changed ? ' stock-cell-edited' : ''}`}
+                return <td key={size} className={`stock-size-cell${!isOrderView && (changed || (!item && editingMissing === missingKey)) ? ' stock-cell-edited' : ''}`}
                   title={item ? `На складе ${item.onHand} · резерв ${item.reserved} · свободно ${item.available}` : undefined}>
-                  {!item ? <span className="stock-missing">—</span> : isOrderView ? <span className="stock-order-cell">
+                  {!item ? isOrderView ? <span className="stock-missing">—</span> : editingMissing === missingKey ? <span className="stock-cell-inline">
+                    <input autoFocus type="number" min="0" max="999999" step="1" placeholder="0" value={stockDrafts[missingKey] ?? ''} disabled={busy}
+                      aria-label={`${model}, ${group.color}, ${size}: новый остаток`}
+                      onChange={event => setStockDrafts(current => ({ ...current, [missingKey]: event.target.value }))}
+                      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); saveMissingQuantity(model, group.color, size, missingKey); }
+                        if (event.key === 'Escape') { event.preventDefault(); cancelQuantity(missingKey); setEditingMissing(null); } }} />
+                    <span className="stock-cell-actions">
+                      <button type="button" aria-label={`Сохранить остаток: ${model}, ${group.color}, ${size}`} title="Сохранить" onClick={() => saveMissingQuantity(model, group.color, size, missingKey)} disabled={busy}>✓</button>
+                      <button type="button" aria-label="Отменить изменение остатка" title="Отменить" onClick={() => { cancelQuantity(missingKey); setEditingMissing(null); }} disabled={busy}>×</button>
+                    </span>
+                  </span> : <button type="button" className="stock-missing-button" aria-label={`${model}, ${group.color}, ${size}: указать остаток`} title="Указать остаток" onClick={() => setEditingMissing(missingKey)}>—</button>
+                    : isOrderView ? <span className="stock-order-cell">
                     <input className="stock-order-input" aria-label={`${item.model}, ${item.color}, ${item.size}: количество в заказе`}
                       title={picked.has(item.id) ? 'Изделия уже собраны' : `Свободно: ${item.available}`}
                       type="number" min="1" step="1" value={lines[item.id] ?? ''} disabled={busy || picked.has(item.id)} placeholder="—"

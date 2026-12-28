@@ -64,6 +64,18 @@ test('inline stock edit rejects an outdated on-hand quantity', () => {
   db.close();
 });
 
+test('creating a missing size with stock records one receipt atomically', () => {
+  const { db, stock } = fixture();
+  assert.throws(() => stock.createProduct({ model: 'Лонгслив', color: 'Белый', size: 'M', initialQuantity: -1 }), /Начальный остаток/);
+  assert.equal(stock.products().length, 0);
+  stock.createProduct({ model: 'Лонгслив', color: 'Белый', size: 'M', initialQuantity: 7 });
+  assert.equal(stock.products()[0].onHand, 7);
+  assert.deepEqual(stock.movements(1).map(row => [row.kind, row.delta]), [['receipt', 7]]);
+  assert.throws(() => stock.createProduct({ model: 'Лонгслив', color: 'Белый', size: 'M', initialQuantity: 7 }), /уже есть/);
+  assert.equal(stock.products()[0].onHand, 7);
+  db.close();
+});
+
 test('archiving an order releases its unpicked reservation', () => {
   const { db, stock } = fixture();
   stock.createProduct({ model: 'Поло', color: 'Зелёный', size: 'S' });
