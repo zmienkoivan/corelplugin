@@ -123,8 +123,8 @@ export default function OrderStock({ api, order, view = 'inventory', onViewChang
     <section className="stock-panel" role="dialog" aria-modal="true" aria-label="Склад изделий">
       <header className="stock-panel-header"><h2>Склад изделий</h2>
         {order && <nav className="stock-view-tabs" aria-label="Раздел склада">
-          <button type="button" className={view === 'inventory' ? 'active' : ''} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => onViewChange('inventory')}>Остатки</button>
           <button type="button" className={view === 'order' ? 'active' : ''} aria-current={view === 'order' ? 'page' : undefined} onClick={() => onViewChange('order')}>Заказ №{order.number}</button>
+          <button type="button" className={view === 'inventory' ? 'active' : ''} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => onViewChange('inventory')}>Остатки</button>
         </nav>}
         <button className="button stock-close-button" onClick={onClose} disabled={busy} aria-label="Закрыть склад">✕</button></header>
       {error && <p className="orders-error" role="alert">{error}</p>}
