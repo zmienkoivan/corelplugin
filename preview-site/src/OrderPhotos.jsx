@@ -84,7 +84,7 @@ function CanvasActions({ actions, secondaryActions, cornerActions }) {
       {actions && <div className="gallery-toolbar"><div className="orders-actions">{actions}</div></div>}
       {secondaryActions && <div className="canvas-secondary-actions" aria-label="Печать этикеток">{secondaryActions}</div>}
     </div>}
-    {cornerActions && <div className="canvas-corner-actions" aria-label="Удаление заказа"
+    {cornerActions && <div className="canvas-corner-actions" aria-label="Дополнительные действия"
       onPointerDown={stop} onKeyDown={stop} onWheel={stop} onDoubleClick={stop}>{cornerActions}</div>}
   </>;
 }

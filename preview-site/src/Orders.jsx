@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowClockwiseIcon, GearSixIcon, MagnifyingGlassIcon, TrashIcon, PencilSimpleIcon, CheckIcon, XIcon, PrinterIcon, ArrowUpRightIcon, ImageIcon, ArrowDownIcon, ArrowUpIcon, HeartIcon, CaretDownIcon, NotePencilIcon, BellRingingIcon, QrCodeIcon } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon, GearSixIcon, MagnifyingGlassIcon, TrashIcon, BarnIcon, PencilSimpleIcon, CheckIcon, XIcon, PrinterIcon, ArrowUpRightIcon, ImageIcon, ArrowDownIcon, ArrowUpIcon, HeartIcon, CaretDownIcon, NotePencilIcon, BellRingingIcon, QrCodeIcon } from '@phosphor-icons/react';
 import OrderPhotos, { OrderListPhoto, photoCount } from './OrderPhotos';
 import OrderActions from './OrderActions';
 import ButtonProgress from './ButtonProgress';
@@ -922,9 +922,10 @@ export default function Orders({ labelToken }) {
         </section>}
       </aside>
       <section className="order-detail" data-order-state={order?.state || ''} data-open-notes={order?.openNoteCount > 0 ? 'true' : undefined} aria-label="Работа с заказом">
-        {connection?.stockEnabled && <div className="stock-toolbar"><button className="button" onClick={() => setStockOpen(true)}>Склад изделий</button></div>}
         <button className="button mobile-list-back" onClick={() => setMobileOrderOpen(false)}>← Список заказов</button>
-        {!order ? <div className="workspace-empty"><ImageIcon size={56} /><h2>Выберите заказ</h2><p>Карточка, фотографии и печать появятся здесь.</p></div> : <>
+        {!order ? <div className="workspace-empty"><ImageIcon size={56} /><h2>Выберите заказ</h2><p>Карточка, фотографии и печать появятся здесь.</p>
+          {connection?.stockEnabled && <div className="canvas-corner-actions"><button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockOpen(true)}><BarnIcon size={26} aria-hidden="true" /></button></div>}
+        </div> : <>
           <OrderPhotos key={order.id} order={order} serverKey={key} markupEnabled={connection?.photoMarkupEnabled} employee={employee}
             initialScale={previewScale / 100}
             onSelectedPhoto={setSelectedLabelPhoto}
@@ -986,7 +987,10 @@ export default function Orders({ labelToken }) {
                 </select><CaretDownIcon size={14} aria-hidden="true" /></div>
               </div>
               {networkPrintResult?.orderId === order.id && <span className="network-print-result" data-status={networkPrintResult.status} role="status" title={networkPrintResult.error || networkPrintResult.printerName}>{printStateText[networkPrintResult.status]} · {networkPrintResult.printerName}</span>}
-            </>} cornerActions={<button className="button delete-order-button" title="Удалить заказ из системы" aria-label="Удалить заказ" disabled={busy || !connection?.deletionEnabled} data-loading={busyAction?.action === 'delete' ? 'true' : undefined} aria-busy={busyAction?.action === 'delete'} onClick={deleteOrder}>{busyAction?.action === 'delete' ? <ButtonProgress /> : <TrashIcon size={25} />}</button>} />
+            </>} cornerActions={<>
+              {connection?.stockEnabled && <button className="button stock-corner-button" title="Склад изделий" aria-label="Склад изделий" onClick={() => setStockOpen(true)} disabled={busy}><BarnIcon size={26} aria-hidden="true" /></button>}
+              <button className="button delete-order-button" title="Удалить заказ из системы" aria-label="Удалить заказ" disabled={busy || !connection?.deletionEnabled} data-loading={busyAction?.action === 'delete' ? 'true' : undefined} aria-busy={busyAction?.action === 'delete'} onClick={deleteOrder}>{busyAction?.action === 'delete' ? <ButtonProgress /> : <TrashIcon size={25} />}</button>
+            </>} />
           {printJob && <section className="label-preview" hidden aria-hidden="true"><div className={`print-label ${printJob.format === 'mini' ? 'mini-label' : 'full-label'}`}>
             <img ref={printImage} src={printJob.src} alt="Этикетка заказа" /></div></section>}
         </>}

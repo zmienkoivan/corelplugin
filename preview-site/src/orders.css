@@ -418,12 +418,14 @@ body.orders-screen { height:100dvh; overflow:hidden; overscroll-behavior:none; }
 .orders-page.orders-workspace .canvas-secondary-actions,
 .orders-page.orders-workspace .canvas-corner-actions { position:absolute; z-index:5; display:flex; gap:6px; cursor:default; }
 .orders-page.orders-workspace .canvas-secondary-actions { top:0; left:14px; }
-.orders-page.orders-workspace .canvas-corner-actions { bottom:14px; right:14px; }
+.orders-page.orders-workspace .canvas-corner-actions { bottom:14px; right:14px; flex-direction:column; align-items:center; gap:10px; }
 .orders-page.orders-workspace .canvas-secondary-actions .button,
 .orders-page.orders-workspace .canvas-corner-actions .button { min-height:44px; padding:6px 10px; font-size:14px; }
 .orders-page.orders-workspace .canvas-secondary-actions .print-order-button { flex-direction:row; margin:0; }
 .orders-page.orders-workspace .canvas-secondary-actions .button:not(.print-order-button)[aria-label],
 .orders-page.orders-workspace .canvas-corner-actions .button { width:44px; padding:0; }
+.orders-page.orders-workspace .canvas-corner-actions .stock-corner-button { color:var(--accent); }
+.orders-page.orders-workspace .canvas-corner-actions .stock-corner-button:hover { background:var(--accent-soft); border-color:var(--accent); }
 .orders-page.orders-workspace[data-info-position="top-right"] .canvas-order-info { top:0; }
 .orders-page.orders-workspace[data-info-position="top-left"] .canvas-order-info { top:54px; }
 .orders-page.orders-workspace[data-info-position^="bottom"] .order-photos { top:54px; }
@@ -440,8 +442,6 @@ body.orders-screen { height:100dvh; overflow:hidden; overscroll-behavior:none; }
 
 /* Monitor view: the photo surface reaches the screen top, with tools on the canvas. */
 .orders-page.orders-workspace .order-detail { padding-top:0; }
-.orders-page.orders-workspace .stock-toolbar { display:flex; justify-content:flex-end; align-items:center; flex:none; min-height:54px; padding:6px 2px 0; }
-.orders-page.orders-workspace .stock-toolbar .button { min-height:42px; background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
 .orders-page.orders-workspace .stock-mobile-launcher { display:none; }
 @media(max-width:599px) { .orders-page.orders-workspace .stock-mobile-launcher { display:flex; justify-content:flex-end; padding:0 4px 8px; } }
 .orders-page.orders-workspace .canvas-actions { position:absolute; top:0; left:14px; z-index:5; display:flex; flex-direction:column; align-items:flex-start; gap:6px; max-width:calc(100% - 90px); cursor:default; }
