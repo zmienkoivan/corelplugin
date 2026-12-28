@@ -52,6 +52,18 @@ test('repeating a receipt with the same request key changes stock once', () => {
   db.close();
 });
 
+test('inline stock edit rejects an outdated on-hand quantity', () => {
+  const { db, stock } = fixture();
+  stock.createProduct({ model: 'Футболка', color: 'Белый', size: 'S' });
+  stock.adjust(1, { delta: 10 });
+  stock.adjust(1, { delta: 1 });
+  assert.throws(() => stock.adjust(1, { delta: -2, expectedOnHand: 10 }), /Остаток изменился/);
+  assert.equal(stock.products()[0].onHand, 11);
+  stock.adjust(1, { delta: -3, expectedOnHand: 11 });
+  assert.equal(stock.products()[0].onHand, 8);
+  db.close();
+});
+
 test('archiving an order releases its unpicked reservation', () => {
   const { db, stock } = fixture();
   stock.createProduct({ model: 'Поло', color: 'Зелёный', size: 'S' });

@@ -99,6 +99,8 @@ export function createOrderStock(db) {
     }
     const product = products().find(item => item.id === productId);
     if (!product) throw new Error('Изделие не найдено.');
+    if (body.expectedOnHand !== undefined && product.onHand !== integer(body.expectedOnHand, 'Ожидаемый остаток'))
+      throw Object.assign(new Error('Остаток изменился на другом ПК. Проверьте новое значение и сохраните ещё раз.'), { status: 409 });
     if (product.onHand + delta < product.reserved)
       throw Object.assign(new Error('Нельзя списать зарезервированные изделия или уйти в минус.'), { status: 409 });
     db.prepare('UPDATE stock_products SET quantity=quantity+? WHERE id=?').run(delta, productId);

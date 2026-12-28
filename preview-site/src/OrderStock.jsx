@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ClockCounterClockwiseIcon } from '@phosphor-icons/react';
 import './order-stock.css';
 
 const commonSizes = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
@@ -29,13 +30,11 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   const [products, setProducts] = useState([]);
   const [lines, setLines] = useState(() => Object.fromEntries((order?.stockItems || []).map(item => [item.productId, String(item.quantity)])));
   const [product, setProduct] = useState({ model: '', color: '', size: '' });
-  const [delta, setDelta] = useState({});
-  const [note, setNote] = useState('');
+  const [stockDrafts, setStockDrafts] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [movements, setMovements] = useState(null);
   const [query, setQuery] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState(null);
   const adjustRequest = useRef(null);
   useEffect(() => { let active = true; api('/stock/products').then(value => { if (active) setProducts(value); })
     .catch(err => { if (active) setError(err.message); }); return () => { active = false; }; }, []);
@@ -54,7 +53,6 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
   const search = query.trim().toLocaleLowerCase('ru-RU');
   const visibleGroups = [...grouped.values()].filter(group =>
     `${group.model} ${group.color} ${[...group.bySize.keys()].join(' ')}`.toLocaleLowerCase('ru-RU').includes(search));
-  const selectedProduct = products.find(item => item.id === selectedProductId);
   async function act(action) {
     setBusy(true); setError('');
     try { await action(); } catch (err) { setError(err.message); if (err.status === 409) await reload().catch(() => {}); }
@@ -68,19 +66,30 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
       setProduct({ model: '', color: '', size: '' });
     });
   }
-  async function adjust(item, sign) {
-    const amount = Number(delta[item.id]);
-    if (!Number.isSafeInteger(amount) || amount < 1) { setError('Укажите целое количество больше нуля.'); return; }
-    const operation = `${item.id}:${sign * amount}:${note.trim()}`;
+  function cancelQuantity(id) {
+    setStockDrafts(current => { const next = { ...current }; delete next[id]; return next; });
+  }
+  async function saveQuantity(item) {
+    const raw = stockDrafts[item.id];
+    if (raw === undefined || raw === String(item.onHand)) return;
+    const target = Number(raw);
+    if (String(raw).trim() === '' || !Number.isSafeInteger(target) || target < 0 || target > 999999) {
+      setError('Остаток должен быть целым числом от 0 до 999999.'); return;
+    }
+    if (target === item.onHand) { cancelQuantity(item.id); return; }
+    const operation = `${item.id}:${item.onHand}:${target}`;
     if (adjustRequest.current?.operation !== operation) adjustRequest.current = { operation, key: crypto.randomUUID() };
     await act(async () => {
       setProducts(await api(`/stock/products/${item.id}/adjust`, { method: 'POST',
-        body: JSON.stringify({ delta: sign * amount, note, requestKey: adjustRequest.current.key }) }));
+        body: JSON.stringify({ delta: target - item.onHand, expectedOnHand: item.onHand,
+          note: 'Изменение остатка в таблице', requestKey: adjustRequest.current.key }) }));
       adjustRequest.current = null;
-      setDelta(current => ({ ...current, [item.id]: '' }));
-      setNote('');
-      if (movements?.productId === item.id) setMovements({ productId: item.id, rows: await api(`/stock/products/${item.id}/movements`) });
+      cancelQuantity(item.id);
     });
+  }
+  async function showHistory(item) {
+    await act(async () => setMovements({ productId: item.id, label: `${item.model} / ${item.color} / ${item.size}`,
+      rows: await api(`/stock/products/${item.id}/movements`) }));
   }
   async function saveOrder() {
     if (!order) return;
@@ -125,28 +134,27 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
           <button className="button button-primary" onClick={pick} disabled={busy || compositionChanged || !remaining.length}
             title={compositionChanged ? 'Сначала сохраните состав заказа' : undefined}>Собрал изделия · списать {remaining.reduce((sum, item) => sum + item.quantity, 0)} шт.</button></div>
       </div>}
-      <div className="stock-catalog"><h3>Остатки</h3><p>В ячейке указан остаток на складе. Нажмите размер, чтобы внести приход или списание. Свободно = остаток − резерв заказов.</p>
+      <div className="stock-catalog"><h3>Остатки</h3><p>Измените число в ячейке размера и нажмите ✓ или Enter. Свободно = остаток − резерв заказов.</p>
         <div className="stock-table-wrap"><table className="stock-matrix"><thead><tr><th>Модель</th><th>Цвет</th>{sizes.map(size => <th key={size}>{size}</th>)}</tr></thead><tbody>
           {visibleGroups.map(group => <tr key={group.key}><th scope="row">{group.model}</th><td className="stock-color"><ColorLabel color={group.color} /></td>{sizes.map(size => {
             const item = group.bySize.get(size);
-            return <td key={size} className="stock-size-cell">{item ? <button type="button" className={`stock-cell-button${selectedProductId === item.id ? ' is-selected' : ''}`}
-              aria-label={`${item.model}, ${item.color}, ${item.size}: ${item.onHand} шт. на складе, ${item.available} свободно`}
-              onClick={() => { setSelectedProductId(item.id); setMovements(null); }}>
-              <strong>{item.onHand}</strong><small>{item.reserved ? `Своб. ${item.available}` : 'Свободно'}</small>
-            </button> : <span className="stock-missing">—</span>}</td>;
+            const draft = item && stockDrafts[item.id];
+            const changed = item && draft !== undefined && draft !== String(item.onHand);
+            return <td key={size} className={`stock-size-cell${changed ? ' stock-cell-edited' : ''}`}>{item ? <>
+              <input className="stock-on-hand-input" aria-label={`${item.model}, ${item.color}, ${item.size}: остаток на складе`} title="Новый остаток · Enter для сохранения" type="number" min="0" max="999999" step="1"
+                value={draft ?? String(item.onHand)} disabled={busy}
+                onChange={event => setStockDrafts(current => ({ ...current, [item.id]: event.target.value }))}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); saveQuantity(item); }
+                  if (event.key === 'Escape') { event.preventDefault(); cancelQuantity(item.id); } }} />
+              {changed ? <span className="stock-cell-actions">
+                <button type="button" aria-label={`Сохранить остаток: ${item.model}, ${item.color}, ${item.size}`} title="Сохранить" onClick={() => saveQuantity(item)} disabled={busy}>✓</button>
+                <button type="button" aria-label="Отменить изменение остатка" title="Отменить" onClick={() => cancelQuantity(item.id)} disabled={busy}>×</button>
+              </span> : <span className="stock-cell-meta"><small>{item.reserved ? `Своб. ${item.available}` : 'Свободно'}</small>
+                <button type="button" className="stock-history-button" aria-label={`История: ${item.model}, ${item.color}, ${item.size}`} title="История движения" onClick={() => showHistory(item)} disabled={busy}><ClockCounterClockwiseIcon size={15} aria-hidden="true" /></button>
+              </span>}
+            </> : <span className="stock-missing">—</span>}</td>;
           })}</tr>)}
         </tbody></table></div>
-        {selectedProduct && <div className="stock-editor">
-          <h4>{selectedProduct.model} / <ColorLabel color={selectedProduct.color} /> / {selectedProduct.size}</h4>
-          <p>На складе: {selectedProduct.onHand} · резерв: {selectedProduct.reserved} · свободно: {selectedProduct.available}</p>
-          <div className="stock-editor-actions"><label>Количество <input aria-label="Количество для прихода или списания" type="number" min="1" step="1" value={delta[selectedProduct.id] ?? ''} disabled={busy}
-            onChange={event => setDelta(current => ({ ...current, [selectedProduct.id]: event.target.value }))} /></label>
-            <button className="button" onClick={() => adjust(selectedProduct, 1)} disabled={busy}>+ Приход</button>
-            <button className="button" onClick={() => adjust(selectedProduct, -1)} disabled={busy}>− Списание</button>
-            <button className="button" onClick={() => act(async () => setMovements({ productId: selectedProduct.id, rows: await api(`/stock/products/${selectedProduct.id}/movements`) }))} disabled={busy}>История</button></div>
-          <label>Причина корректировки <input value={note} onChange={event => setNote(event.target.value)} maxLength={300} disabled={busy} placeholder="Например, инвентаризация" /></label>
-          {movements?.productId === selectedProduct.id && <div className="stock-history"><h4>История движения</h4><ul>{movements.rows.map(row => <li key={row.id}>{new Date(row.createdAt).toLocaleString('ru-RU')} · {row.delta > 0 ? '+' : ''}{row.delta} · {row.kind === 'order_pick' ? `Заказ №${row.orderNumber || row.orderId}` : row.kind === 'receipt' ? 'Приход' : 'Корректировка'}{row.note ? ` · ${row.note}` : ''}</li>)}</ul></div>}
-        </div>}
         <form onSubmit={add} className="stock-new-product"><h4>Новая позиция</h4>
           <input aria-label="Модель" placeholder="Модель" value={product.model} maxLength={120} required onChange={event => setProduct(current => ({ ...current, model: event.target.value }))} />
           <input aria-label="Цвет" placeholder="Цвет" value={product.color} maxLength={80} required onChange={event => setProduct(current => ({ ...current, color: event.target.value }))} />
@@ -154,5 +162,11 @@ export default function OrderStock({ api, order, onSaved, onClose }) {
           <button className="button" disabled={busy}>Добавить позицию</button></form>
       </div>
     </section>
+    {movements && <div className="stock-history-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setMovements(null); }}>
+      <section className="stock-history-dialog" role="dialog" aria-modal="true" aria-label={`История движения: ${movements.label}`}>
+        <header><h3>История · {movements.label}</h3><button className="button" aria-label="Закрыть историю" onClick={() => setMovements(null)}>✕</button></header>
+        <ul>{movements.rows.map(row => <li key={row.id}>{new Date(row.createdAt).toLocaleString('ru-RU')} · {row.delta > 0 ? '+' : ''}{row.delta} · {row.kind === 'order_pick' ? `Заказ №${row.orderNumber || row.orderId}` : row.kind === 'receipt' ? 'Приход' : 'Корректировка'}{row.note ? ` · ${row.note}` : ''}</li>)}</ul>
+      </section>
+    </div>}
   </div>;
 }
